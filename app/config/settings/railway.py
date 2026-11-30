@@ -198,8 +198,9 @@ elif DJANGO_ENV_NAME == "dev":
 
 # token expiration
 if DJANGO_ENV_NAME == "main":
-    ACCESS_TOKEN_EXPIRATION_TIME = 60 * 24 * 3  # 3일로 설정
-    REFRESH_TOKEN_EXPIRATION_TIME = 60 * 24 * 30  # 30일로 설정
+    ACCESS_TOKEN_EXPIRATION_TIME = 60 * 24 * 3  # 3일
+    # 드라이브는 켤 때마다 refresh로 만료를 다시 민다. 오래 안 켜도 여유를 둔다.
+    REFRESH_TOKEN_EXPIRATION_TIME = 60 * 24 * 90  # 90일
 else:  # dev
     ACCESS_TOKEN_EXPIRATION_TIME = 1  # 테스트 용도로 1분으로 설정
     REFRESH_TOKEN_EXPIRATION_TIME = 60 * 24  # 테스트 용도로 1일로 설정

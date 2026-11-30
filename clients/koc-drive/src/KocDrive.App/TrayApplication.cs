@@ -893,7 +893,9 @@ internal sealed class TrayApplication : ApplicationContext
     }
 
     private static bool MissingRefresh(string message) =>
-        message.Contains("존재하지 않는 토큰입니다", StringComparison.Ordinal);
+        message.Contains("존재하지 않는 토큰입니다", StringComparison.Ordinal)
+        || message.Contains("토큰이 만료되었습니다", StringComparison.Ordinal)
+        || message.Contains("로그인이 필요합니다", StringComparison.Ordinal);
 
     private void Report(string message) => Notify(message);
 

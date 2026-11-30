@@ -456,20 +456,99 @@ public class KocClientTests
         Assert.Equal("문서", workspaces[0].Name);
     }
 
+    [Fact]
+    public async Task UnauthorizedRefreshesAndStoresRotatedRefresh()
+    {
+        var handler = new ScriptedHandler
+        {
+            RefreshBody = """{"access":"access-2","refresh":"refresh-2","status":"active"}""",
+        };
+        handler.WorkspaceStatuses.Enqueue(HttpStatusCode.Unauthorized);
+        handler.WorkspaceStatuses.Enqueue(HttpStatusCode.OK);
+        var tokens = new MemoryTokenStore();
+        tokens.SaveRefresh("refresh-1");
+        var client = new KocClient(new Uri("https://kocerpbe-main.up.railway.app"), tokens, handler);
+        await client.EnsureAccessAsync(CancellationToken.None);
+        var workspaces = await client.ListWorkspacesAsync(CancellationToken.None);
+
+        Assert.Equal("refresh-2", tokens.Refresh);
+        Assert.Equal("Bearer access-2", handler.Requests[^1].Headers.Authorization?.ToString());
+        Assert.Equal("문서", workspaces[0].Name);
+        Assert.Contains(handler.Requests, request => request.RequestUri!.AbsolutePath.EndsWith("/refresh", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ExpiredRefreshClearsStoredToken()
+    {
+        var handler = new ScriptedHandler
+        {
+            RefreshStatus = HttpStatusCode.Forbidden,
+            RefreshBody = """{"detail":"토큰이 만료되었습니다."}""",
+        };
+        var tokens = new MemoryTokenStore();
+        tokens.SaveRefresh("refresh-old");
+        var client = new KocClient(new Uri("https://kocerpbe-main.up.railway.app"), tokens, handler);
+
+        var error = await Assert.ThrowsAsync<KocApiException>(() => client.EnsureAccessAsync(CancellationToken.None));
+        Assert.Equal(403, error.StatusCode);
+        Assert.Null(tokens.Refresh);
+    }
+
     private sealed class ScriptedHandler : HttpMessageHandler
     {
         public List<HttpRequestMessage> Requests { get; } = new();
 
+        public Queue<HttpStatusCode> WorkspaceStatuses { get; } = new();
+
+        public HttpStatusCode RefreshStatus { get; set; } = HttpStatusCode.OK;
+
+        public string RefreshBody { get; set; } =
+            """{"access":"access-1","refresh":"refresh-1","status":"active"}""";
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            Requests.Add(request);
-            var json = request.RequestUri!.AbsolutePath.EndsWith("/login", StringComparison.Ordinal)
-                ? """{"access":"access-1","refresh":"refresh-1","status":"active"}"""
-                : """[{"id":7,"name":"문서","slug":"docs","role":"owner"}]""";
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            Requests.Add(Clone(request));
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/login", StringComparison.Ordinal))
+            {
+                return Ok("""{"access":"access-1","refresh":"refresh-1","status":"active"}""");
+            }
+
+            if (path.EndsWith("/refresh", StringComparison.Ordinal))
+            {
+                return Task.FromResult(new HttpResponseMessage(RefreshStatus)
+                {
+                    Content = new StringContent(RefreshBody, Encoding.UTF8, "application/json"),
+                });
+            }
+
+            var status = WorkspaceStatuses.Count > 0 ? WorkspaceStatuses.Dequeue() : HttpStatusCode.OK;
+            if (status == HttpStatusCode.Unauthorized)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized)
+                {
+                    Content = new StringContent("""{"detail":"토큰이 만료되었습니다."}""", Encoding.UTF8, "application/json"),
+                });
+            }
+
+            return Ok("""[{"id":7,"name":"문서","slug":"docs","role":"owner"}]""");
+        }
+
+        private static Task<HttpResponseMessage> Ok(string json) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(json, Encoding.UTF8, "application/json"),
             });
+
+        private static HttpRequestMessage Clone(HttpRequestMessage request)
+        {
+            var copy = new HttpRequestMessage(request.Method, request.RequestUri);
+            if (request.Headers.Authorization is not null)
+            {
+                copy.Headers.Authorization = request.Headers.Authorization;
+            }
+
+            return copy;
         }
     }
 }

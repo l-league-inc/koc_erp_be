@@ -298,13 +298,21 @@ public sealed class KocClient : IKocApi, IDisposable
 
     private async Task RefreshCoreAsync(CancellationToken cancellationToken)
     {
-        var pair = await SendAsync<TokenPair>(
-            HttpMethod.Post,
-            "api/v1/auth/refresh",
-            new { refresh = _refresh },
-            authorize: false,
-            cancellationToken);
-        Remember(pair);
+        try
+        {
+            var pair = await SendAsync<TokenPair>(
+                HttpMethod.Post,
+                "api/v1/auth/refresh",
+                new { refresh = _refresh },
+                authorize: false,
+                cancellationToken);
+            Remember(pair);
+        }
+        catch (KocApiException exception) when (exception.StatusCode is 401 or 403)
+        {
+            Forget();
+            throw;
+        }
     }
 
     private void Remember(TokenPair pair)
@@ -312,6 +320,13 @@ public sealed class KocClient : IKocApi, IDisposable
         _access = pair.Access;
         _refresh = pair.Refresh;
         _tokens.SaveRefresh(pair.Refresh);
+    }
+
+    private void Forget()
+    {
+        _access = null;
+        _refresh = null;
+        _tokens.Clear();
     }
 
     private async Task PutBytesAsync(UploadTicket ticket, byte[] bytes, CancellationToken cancellationToken)

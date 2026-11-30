@@ -596,7 +596,7 @@ class AgentApiTests(TestCase):
         action = message.json()["proposed_actions"][0]
         self.assertEqual(action["status"], "confirmed")
         self.assertEqual(action["payload"]["values"]["employee"], [person["id"]])
-        self.assertTrue(action["payload"]["title"].endswith("출근"))
+        self.assertEqual(action["payload"]["title"], "전다운 출근")
         self.assertRegex(
             action["payload"]["values"]["check_in"],
             r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$",

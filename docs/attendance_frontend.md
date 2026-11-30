@@ -66,7 +66,7 @@ audience: frontend
 {
   "state": "in",
   "record_id": 10,
-  "title": "2026-11-26 출근",
+  "title": "김근무 출근",
   "work_date": "2026-11-26",
   "check_in": "2026-11-26T09:01:02",
   "check_out": null,
@@ -84,7 +84,7 @@ audience: frontend
 - `check_in`, `check_out`: `YYYY-MM-DDTHH:MM:SS`. 없으면 `null`
 - `overtime_minutes`: 신청한 분. 없으면 `null`. `승인`일 때만 야근 시간으로 셉니다.
 - `overtime_status`: `대기`, `승인`, `반려`. 신청이 없으면 `null`
-- 제목은 `{근무일} 출근`입니다.
+- 제목은 `{임직원 이름} 출근`입니다.
 
 ### 알림
 

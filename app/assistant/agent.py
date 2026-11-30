@@ -888,7 +888,7 @@ def _clock_in_self(user, session: AgentSession, text: str) -> dict[str, Any] | N
             kind=ProposedAction.Kind.CREATE_RECORD,
             payload={
                 "database_slug": "attendance",
-                "title": f"{today} 출근",
+                "title": f"{employee['title']} 출근",
                 "values": values,
                 "blocks": [],
                 "clock": True,

@@ -50,7 +50,7 @@ def clock_in(user, workspace_id: int) -> dict[str, Any]:
             saved = create_record(
                 user,
                 database.id,
-                {"title": f"{today} 출근", "values": values},
+                {"title": f"{employee['title']} 출근", "values": values},
                 RecordActivity.Source.USER,
                 clock=True,
             )

@@ -130,7 +130,7 @@ class AttendanceApiTests(TestCase):
         self.assertEqual(body["work_date"], "2026-11-26")
         self.assertEqual(body["check_in"], "2026-11-26T09:01:02")
         self.assertIsNone(body["check_out"])
-        self.assertEqual(body["title"], "2026-11-26 출근")
+        self.assertEqual(body["title"], "김근무 출근")
         self.assertEqual(body["employee_id"], person["id"])
         self.assertEqual(body["employee_title"], "김근무")
         record = await Record.objects.aget(id=body["record_id"])

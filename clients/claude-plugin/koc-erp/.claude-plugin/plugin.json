@@ -1,0 +1,9 @@
+{
+  "name": "koc-erp",
+  "version": "0.1.0",
+  "description": "KOC ERP 워크스페이스, 회사 문서, 메일, 견적서 도구를 Claude Code에서 씁니다. 처음 쓸 때 KOC ERP 계정으로 로그인합니다.",
+  "author": {
+    "name": "KOC ERP"
+  },
+  "keywords": ["koc-erp", "erp", "mcp"]
+}

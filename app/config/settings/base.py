@@ -35,6 +35,10 @@ MCP_OAUTH_ISSUER = os.getenv("MCP_OAUTH_ISSUER", "").strip()
 MCP_OAUTH_CLIENT_ID = os.getenv("MCP_OAUTH_CLIENT_ID", "koc-erp-chatgpt")
 MCP_OAUTH_CLIENT_SECRET = os.getenv("MCP_OAUTH_CLIENT_SECRET", "").strip()
 MCP_OAUTH_EXTRA_REDIRECT_URIS = os.getenv("MCP_OAUTH_EXTRA_REDIRECT_URIS", "")
+# Claude Code 플러그인용 공개 클라이언트. 시크릿 없이 PKCE와 루프백 리다이렉트만 허용한다.
+MCP_CLAUDE_CODE_CLIENT_ID = os.getenv(
+    "MCP_CLAUDE_CODE_CLIENT_ID", "koc-erp-claude-code"
+).strip()
 OPENAI_APPS_CHALLENGE_TOKEN = os.getenv(
     "OPENAI_APPS_CHALLENGE_TOKEN",
     "b6iX0RdyLRruUa6Bivr8T96asm7XmB__s_4Z8du2abQ",

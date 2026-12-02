@@ -1,0 +1,45 @@
+---
+title: Claude Code 플러그인
+---
+
+# Claude Code 플러그인
+
+Claude Code에서 KOC ERP MCP(`/mcp`)를 쓰는 사내 플러그인입니다. 도구 목록과 제한은 ChatGPT 커넥터와 같습니다. [workspace.md](workspace.md)의 MCP 절을 보세요.
+
+| 항목 | 값 |
+|------|----|
+| 마켓플레이스 | 저장소 루트 `.claude-plugin/marketplace.json` (이름 `koc-erp`) |
+| 플러그인 | `clients/claude-plugin/koc-erp/` |
+| MCP 주소 | `https://kocerpbe-main.up.railway.app/mcp` |
+| OAuth client_id | `koc-erp-claude-code` (시크릿 없음, `MCP_CLAUDE_CODE_CLIENT_ID`) |
+
+## 설치
+
+이 GitLab 저장소를 읽을 수 있는 git 인증이 필요합니다.
+
+```
+/plugin marketplace add https://gitlab.com/lleague-dev/koc_erp_be.git
+/plugin install koc-erp@koc-erp
+```
+
+설치 후 `/mcp`에서 `koc-erp`를 골라 인증합니다. 브라우저에 KOC ERP 로그인 화면이 열리고, 이메일·카카오·애플로 로그인하면 Claude Code로 돌아옵니다. 셸에서는 `claude mcp login koc-erp`도 됩니다.
+
+도구 이름은 `mcp__plugin_koc-erp_koc-erp__<도구>` 형태입니다.
+
+## 인증 방식
+
+- Claude Code는 `http://localhost:{임의 포트}/callback`으로 인가 코드를 받습니다.
+- `koc-erp-claude-code` 클라이언트만 루프백(`localhost`, `127.0.0.1`, `[::1]`) `http` 리다이렉트를 쓸 수 있습니다. 포트는 고정하지 않습니다. 이 클라이언트는 HTTPS 리다이렉트를 쓸 수 없고, ChatGPT 클라이언트와 동적 등록 클라이언트는 루프백을 쓸 수 없습니다.
+- 시크릿이 없는 공개 클라이언트라 PKCE S256으로만 보호합니다. 토큰 요청에 `client_secret`이 없어도 됩니다.
+- refresh 토큰은 갱신할 때마다 새로 발급하고 이전 값은 `invalid_grant`로 거절합니다. ChatGPT 클라이언트는 기존처럼 같은 refresh 토큰을 유지합니다.
+- 액세스 토큰은 기존 MCP 토큰과 같습니다(`aud`가 MCP 주소, main 3일).
+- `MCP_CLAUDE_CODE_CLIENT_ID`를 빈 값으로 두면 이 클라이언트를 끕니다.
+
+## 도메인을 바꿀 때
+
+`api.koc-erp.co.kr`로 돌아가면 `MCP_RESOURCE_URL`과 함께 플러그인 `.mcp.json`의 `url`을 바꾸고 `plugin.json`의 `version`을 올립니다. 사용자는 `/plugin marketplace update koc-erp` 후 다시 로그인합니다. 리소스 주소가 다르면 인가 요청이 `invalid_target`으로 거절됩니다.
+
+## 주의
+
+- 견적서 `docx_base64`·`pdf_base64`는 응답이 큽니다. 클라이언트가 도구 결과 길이를 자르면 파일이 깨질 수 있습니다.
+- 여러 Claude Code 세션이 동시에 refresh하면 한쪽이 `invalid_grant`를 받을 수 있습니다. 그때는 `/mcp`에서 다시 로그인합니다.

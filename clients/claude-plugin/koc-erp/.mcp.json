@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "koc-erp": {
+      "type": "http",
+      "url": "https://kocerpbe-main.up.railway.app/mcp",
+      "oauth": {
+        "clientId": "koc-erp-claude-code"
+      }
+    }
+  }
+}

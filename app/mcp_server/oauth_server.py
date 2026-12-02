@@ -43,6 +43,7 @@ _OAUTH_REDIRECT_HOSTS = frozenset(
         "auth.openai.com",
     }
 )
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _BLOCKED_STATUSES = {
     User.UserStatusChoice.WITHDRAW,
     User.UserStatusChoice.SUSPENDED,
@@ -117,11 +118,44 @@ def redirect_uri_allowed(redirect_uri: str) -> bool:
     return host in _OAUTH_REDIRECT_HOSTS
 
 
+def loopback_redirect_allowed(redirect_uri: str) -> bool:
+    """Claude Code가 받는 `http://localhost:{임의 포트}/callback` 형태인지 봅니다 (RFC 8252)."""
+    if not _safe_text(redirect_uri) or not 1 <= len(redirect_uri) <= 2000:
+        return False
+    parts = urlsplit(redirect_uri)
+    try:
+        port = parts.port
+    except ValueError:
+        return False
+    return (
+        parts.scheme == "http"
+        and not parts.username
+        and not parts.password
+        and not parts.fragment
+        and port is not None
+        and (parts.hostname or "").lower() in _LOOPBACK_HOSTS
+    )
+
+
+def is_claude_code_client(client_id: str) -> bool:
+    configured = settings.MCP_CLAUDE_CODE_CLIENT_ID
+    return bool(configured) and client_id == configured
+
+
+def redirect_allowed_for_client(client_id: str, redirect_uri: str) -> bool:
+    """Claude Code 클라이언트는 루프백만, 나머지는 기존 HTTPS 허용 목록만 씁니다."""
+    if is_claude_code_client(client_id):
+        return loopback_redirect_allowed(redirect_uri)
+    return redirect_uri_allowed(redirect_uri)
+
+
 def parse_authorize_request(params: Mapping[str, str]) -> AuthorizeRequest:
     values = {name: (params.get(name) or "").strip() for name in AUTHORIZE_FIELDS}
     if any(not _safe_text(value) for value in values.values()):
         raise OAuthClientError("요청에 허용되지 않는 문자가 있습니다.")
-    if not values["client_id"] or not redirect_uri_allowed(values["redirect_uri"]):
+    if not values["client_id"] or not redirect_allowed_for_client(
+        values["client_id"], values["redirect_uri"]
+    ):
         raise OAuthClientError("클라이언트 또는 리다이렉트 주소가 올바르지 않습니다.")
 
     request = AuthorizeRequest(
@@ -236,6 +270,8 @@ async def register_oauth_client(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 async def client_can_use_redirect(client_id: str, redirect_uri: str) -> bool:
+    if is_claude_code_client(client_id):
+        return loopback_redirect_allowed(redirect_uri)
     if client_id == settings.MCP_OAUTH_CLIENT_ID or _is_chatgpt_cimd_client(client_id):
         return True
     client = await OAuthClient.objects.filter(client_id=client_id).afirst()
@@ -274,7 +310,7 @@ async def exchange_authorization_code(
 async def exchange_refresh_token(
     params: Mapping[str, str], authorization: str = ""
 ) -> dict[str, Any]:
-    await _require_client(params, authorization)
+    client_id = await _require_client(params, authorization)
     refresh_token = (params.get("refresh_token") or "").strip()
     resource = (params.get("resource") or "").strip()
     if not refresh_token:
@@ -287,7 +323,10 @@ async def exchange_refresh_token(
     record = await Jwt.objects.select_related("user").filter(refresh=refresh_token).afirst()
     if record is None or _blocked(record.user):
         return _token_error("invalid_grant", "refresh 토큰이 올바르지 않습니다.")
-    return await _token_response(record.user, record)
+    # 시크릿 없는 공개 클라이언트는 refresh 토큰을 매번 바꿔 유출 시 재사용을 막는다.
+    return await _token_response(
+        record.user, record, rotate_refresh=is_claude_code_client(client_id)
+    )
 
 
 async def authenticate_oauth_user(email: str, password: str) -> tuple[Any | None, str]:
@@ -331,6 +370,8 @@ async def _require_client(params: Mapping[str, str], authorization: str) -> str:
     client_id, secret = _client_credentials(params, authorization)
     if not client_id:
         raise OAuthClientError("invalid_client")
+    if is_claude_code_client(client_id):
+        return client_id
     if client_id == settings.MCP_OAUTH_CLIENT_ID:
         expected = settings.MCP_OAUTH_CLIENT_SECRET
         if expected and not _secret_matches(secret, expected):
@@ -429,7 +470,9 @@ async def _active_user(user_id: int) -> Any | None:
     return user
 
 
-async def _token_response(user: Any, record: Jwt | None = None) -> dict[str, Any]:
+async def _token_response(
+    user: Any, record: Jwt | None = None, rotate_refresh: bool = False
+) -> dict[str, Any]:
     access, _access_exp = get_access_token(
         {
             "user_id": user.id,
@@ -440,6 +483,11 @@ async def _token_response(user: Any, record: Jwt | None = None) -> dict[str, Any
     if record is None:
         refresh, _refresh_exp = get_refresh_token()
         await Jwt.objects.acreate(user_id=user.id, access=access, refresh=refresh)
+    elif rotate_refresh:
+        refresh, _refresh_exp = get_refresh_token()
+        record.access = access
+        record.refresh = refresh
+        await record.asave(update_fields=["access", "refresh"])
     else:
         refresh = record.refresh
         record.access = access

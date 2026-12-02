@@ -464,3 +464,120 @@ class _FakeAppleClient:
 
     async def post(self, url, **kwargs):
         return _FakeResponse(200, {"id_token": "apple-id-token"})
+
+
+class ClaudeCodeClientTest(TestCase):
+    """Claude Code 플러그인: 시크릿 없는 공개 클라이언트 + 루프백 리다이렉트."""
+
+    def setUp(self) -> None:
+        self.user = User.objects.create_user(
+            email="claude@example.com",
+            password="password1234!",
+            status=User.UserStatusChoice.ACTIVE,
+        )
+        self.client_id = settings.MCP_CLAUDE_CODE_CLIENT_ID
+        self.redirect_uri = "http://localhost:53682/callback"
+        self.verifier = "c" * 43
+        self.params = {
+            "response_type": "code",
+            "client_id": self.client_id,
+            "redirect_uri": self.redirect_uri,
+            "scope": "koc_erp",
+            "state": "claude-state",
+            "code_challenge": _challenge(self.verifier),
+            "code_challenge_method": "S256",
+            "resource": settings.MCP_RESOURCE_URL,
+        }
+
+    def test_loopback_redirect_rules(self) -> None:
+        from mcp_server.oauth_server import (
+            loopback_redirect_allowed,
+            redirect_allowed_for_client,
+        )
+
+        self.assertTrue(loopback_redirect_allowed("http://localhost:3118/callback"))
+        self.assertTrue(loopback_redirect_allowed("http://127.0.0.1:8080/callback"))
+        self.assertTrue(loopback_redirect_allowed("http://[::1]:8080/callback"))
+        self.assertFalse(loopback_redirect_allowed("http://localhost/callback"))
+        self.assertFalse(loopback_redirect_allowed("https://localhost:3118/callback"))
+        self.assertFalse(loopback_redirect_allowed("http://localhost.evil.example:3118/cb"))
+        self.assertFalse(loopback_redirect_allowed("http://evil.example:3118/callback"))
+        self.assertFalse(loopback_redirect_allowed("http://u:p@localhost:3118/callback"))
+        self.assertFalse(loopback_redirect_allowed("http://localhost:99999/callback"))
+
+        # 클라이언트별로 허용 범위가 섞이지 않는다.
+        self.assertTrue(redirect_allowed_for_client(self.client_id, self.redirect_uri))
+        self.assertFalse(
+            redirect_allowed_for_client(
+                self.client_id, "https://chatgpt.com/connector_platform_oauth_redirect"
+            )
+        )
+        self.assertFalse(
+            redirect_allowed_for_client(settings.MCP_OAUTH_CLIENT_ID, self.redirect_uri)
+        )
+
+    def test_other_clients_cannot_use_loopback(self) -> None:
+        response = self.client.get(
+            "/oauth/authorize",
+            {**self.params, "client_id": settings.MCP_OAUTH_CLIENT_ID},
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertNotIn("Location", response)
+
+    @override_settings(MCP_OAUTH_CLIENT_SECRET="portal-secret")
+    def test_public_client_logs_in_and_rotates_refresh(self) -> None:
+        started = self.client.post("/oauth/authorize", {
+            **self.params,
+            "email": "claude@example.com",
+            "password": "password1234!",
+        })
+        self.assertEqual(started.status_code, 302)
+        location = urlsplit(started["Location"])
+        self.assertEqual((location.scheme, location.netloc), ("http", "localhost:53682"))
+        query = parse_qs(location.query)
+        self.assertEqual(query["state"], ["claude-state"])
+
+        issued = self.client.post(
+            "/oauth/token",
+            {
+                "grant_type": "authorization_code",
+                "code": query["code"][0],
+                "redirect_uri": self.redirect_uri,
+                "client_id": self.client_id,
+                "code_verifier": self.verifier,
+                "resource": settings.MCP_RESOURCE_URL,
+            },
+        )
+        self.assertEqual(issued.status_code, 200)
+        first_refresh = issued.json()["refresh_token"]
+        user = async_to_sync(get_user_from_access_token)(issued.json()["access_token"])
+        self.assertEqual(user.id, self.user.id)
+
+        refreshed = self.client.post(
+            "/oauth/token",
+            {
+                "grant_type": "refresh_token",
+                "refresh_token": first_refresh,
+                "client_id": self.client_id,
+            },
+        )
+        self.assertEqual(refreshed.status_code, 200)
+        second_refresh = refreshed.json()["refresh_token"]
+        self.assertNotEqual(second_refresh, first_refresh)
+
+        replayed = self.client.post(
+            "/oauth/token",
+            {
+                "grant_type": "refresh_token",
+                "refresh_token": first_refresh,
+                "client_id": self.client_id,
+            },
+        )
+        self.assertEqual(replayed.status_code, 400)
+        self.assertEqual(replayed.json()["error"], "invalid_grant")
+
+    def test_disabled_when_client_id_is_blank(self) -> None:
+        with override_settings(MCP_CLAUDE_CODE_CLIENT_ID=""):
+            response = self.client.get("/oauth/authorize", self.params)
+        self.assertEqual(response.status_code, 400)
+        self.assertNotIn("Location", response)

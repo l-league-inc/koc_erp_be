@@ -1,0 +1,16 @@
+{
+  "name": "koc-erp",
+  "owner": {
+    "name": "KOC ERP"
+  },
+  "metadata": {
+    "description": "KOC ERP 사내 Claude Code 플러그인"
+  },
+  "plugins": [
+    {
+      "name": "koc-erp",
+      "source": "./clients/claude-plugin/koc-erp",
+      "description": "KOC ERP MCP 서버(OAuth 로그인)를 연결합니다."
+    }
+  ]
+}

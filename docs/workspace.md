@@ -103,7 +103,7 @@ KOC 워크스페이스의 데이터 원본은 Django입니다. Notion.com과 동
 
 ## MCP
 
-ChatGPT 커넥터는 기존 MCP(`/mcp`)를 씁니다. 허용된 도구는 아래뿐입니다.
+ChatGPT 커넥터와 Claude Code 플러그인([claude_code_plugin.md](claude_code_plugin.md))은 기존 MCP(`/mcp`)를 씁니다. 허용된 도구는 아래뿐입니다.
 
 - 연결된 계정 조회(`GET /auth/me`), 공지 조회, 알림 목록과 안 읽은 수 조회
 - 워크스페이스 조회, 멤버 목록 조회

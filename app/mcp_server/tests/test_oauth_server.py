@@ -305,12 +305,16 @@ class OAuthAuthorizationFlowTest(TestCase):
         self.assertEqual(response.status_code, 401)
         self.assertEqual(response.json()["error"], "invalid_client")
 
-    def test_login_page_offers_kakao_and_apple_without_toss(self) -> None:
+    def test_login_page_offers_email_only(self) -> None:
         response = self.client.get("/oauth/authorize", self.params)
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "카카오로 연결")
-        self.assertContains(response, "애플로 연결")
-        self.assertContains(response, "토스만으로 가입한 계정")
+        self.assertContains(response, 'name="password"')
+        self.assertContains(response, "data:image/png;base64,")
+        self.assertNotContains(response, "카카오로 연결")
+        self.assertNotContains(response, "애플로 연결")
+        self.assertNotContains(response, "/oauth/kakao/start")
+        self.assertNotContains(response, "/oauth/apple/start")
+        self.assertContains(response, "토스·카카오·애플로만 가입한 계정")
         self.assertNotContains(response, "토스로 연결")
         self.assertEqual(self.client.post("/oauth/toss/start", self.params).status_code, 404)
 

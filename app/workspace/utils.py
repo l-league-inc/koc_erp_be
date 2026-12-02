@@ -1868,6 +1868,7 @@ def create_record(
     clock: bool = False,
 ) -> dict[str, Any]:
     from attendance.guard import guard_attendance_write
+    from employee.employment import apply_employment_change, check_employment_write
     from workspace.access import require_content_write
 
     database = get_database(user, database_id)
@@ -1895,7 +1896,9 @@ def create_record(
         values.update(data["values"])
     values[title_property(database).slug] = title
     guard_attendance_write(user, database, values, record, clock=clock, source=source)
+    employment = check_employment_write(user, database, values, record)
     apply_values(record, values)
+    apply_employment_change(employment)
     blocks = list(template.blocks if template is not None else [])
     if "blocks" in data and data.get("blocks") is not None:
         blocks = data["blocks"]
@@ -1917,6 +1920,7 @@ def update_record(
     clock: bool = False,
 ) -> dict[str, Any]:
     from attendance.guard import guard_attendance_write
+    from employee.employment import apply_employment_change, check_employment_write
     from workspace.access import require_content_write
     from workspace.blocksync import lock_owner, sync_blocks
     from workspace.revisions import BodyEdit
@@ -1944,7 +1948,9 @@ def update_record(
             clock=clock,
             source=source,
         )
+        employment = check_employment_write(user, record.database, values, record)
         apply_values(record, values)
+        apply_employment_change(employment)
     if data.get("blocks") is not None:
         synced = sync_blocks(
             record, data["blocks"], user, edit=edit, base_seq=data.get("base_seq")
@@ -2778,6 +2784,7 @@ def _copy_record_blocks(source: Record, target: Record) -> None:
 
 @transaction.atomic
 def duplicate_record(user, record_id: int, source: str) -> dict[str, Any]:
+    from employee.employment import apply_employment_change, check_employment_write
     from workspace.access import require_content_write
 
     original = get_record(user, record_id)
@@ -2792,7 +2799,9 @@ def duplicate_record(user, record_id: int, source: str) -> dict[str, Any]:
     )
     values = _raw_values(original)
     values[title_property(original.database).slug] = title
+    employment = check_employment_write(user, original.database, values, record)
     apply_values(record, values)
+    apply_employment_change(employment)
     _copy_record_blocks(original, record)
     record.save(update_fields=["title", "last_edited_by", "updated_at"])
     log_activity(record, user, RecordActivity.Action.CREATED, {}, _snapshot(record), source)

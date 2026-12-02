@@ -36,6 +36,8 @@ OPTION_COLORS = {
     "반려": "red",
     "기밀": "red",
     "확인필요": "yellow",
+    "휴직": "yellow",
+    "퇴사": "gray",
 }
 
 
@@ -46,13 +48,16 @@ def col(
     *,
     relation: str = "",
     defaults: tuple[str, ...] = (),
+    options: tuple[str, ...] = (),
 ) -> dict[str, Any]:
+    """defaults는 CSV에 값이 없을 때만 쓰고, options는 CSV와 상관없이 항상 넣습니다."""
     return {
         "header": header,
         "slug": slug,
         "type": prop_type,
         "relation": relation,
         "defaults": defaults,
+        "options": options,
     }
 
 
@@ -74,7 +79,12 @@ PAGES: tuple[dict[str, Any], ...] = (
             col("연락처", "phone", Property.Type.PHONE),
             col("위치", "location", Property.Type.TEXT),
             col("입사일", "hired_on", Property.Type.DATE),
-            col("재직상태", "employment_status", Property.Type.STATUS),
+            col(
+                "재직상태",
+                "employment_status",
+                Property.Type.STATUS,
+                options=("재직", "휴직", "퇴사"),
+            ),
             col("직급", "rank", Property.Type.SELECT),
             col("직무", "job", Property.Type.TEXT),
             col("퇴사일", "left_on", Property.Type.DATE),
@@ -462,6 +472,10 @@ def _option_names(rows: list[dict[str, str]], column: dict[str, Any]) -> list[st
             continue
         seen.add(value)
         names.append(value)
+    for value in column.get("options", ()):
+        if value not in seen:
+            seen.add(value)
+            names.append(value)
     if names:
         return names
     if column["defaults"]:

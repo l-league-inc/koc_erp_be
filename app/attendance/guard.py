@@ -196,12 +196,13 @@ def _self_employee_id(user, workspace_id: int) -> int:
         raise HttpError(400, "임직원 기록이 없습니다.")
     email = str(getattr(user, "email", "") or "").strip()
     if email:
-        ids = list(
+        ids = _working(
+            employees,
             PropertyValue.objects.filter(
                 property__database=employees,
                 property__slug="email",
                 text_value__iexact=email,
-            ).values_list("record_id", flat=True)
+            ).values_list("record_id", flat=True),
         )
         if len(ids) > 1:
             raise HttpError(400, "임직원 기록이 여러 건입니다.")
@@ -211,14 +212,24 @@ def _self_employee_id(user, workspace_id: int) -> int:
     if name:
         from workspace.models import Record as EmployeeRecord
 
-        ids = list(
-            EmployeeRecord.objects.filter(database=employees, title=name).values_list("id", flat=True)[:2]
-        )
+        ids = _working(
+            employees,
+            EmployeeRecord.objects.filter(database=employees, title=name).values_list("id", flat=True),
+        )[:2]
         if len(ids) > 1:
             raise HttpError(400, "임직원 기록이 여러 건입니다.")
         if len(ids) == 1:
             return int(ids[0])
     raise HttpError(400, "임직원 기록이 없습니다.")
+
+
+def _working(employees, record_ids) -> list[int]:
+    """퇴사한 임직원 레코드를 뺍니다. 휴직은 출근 기록을 그대로 남길 수 있습니다."""
+    from employee.employment import resigned_record_ids
+
+    ids = [int(record_id) for record_id in record_ids]
+    resigned = resigned_record_ids(employees, ids)
+    return [record_id for record_id in ids if record_id not in resigned]
 
 
 def _notify_managers(user, workspace_id: int, record: Record, minutes: int) -> None:

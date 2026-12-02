@@ -790,7 +790,12 @@ def _employee_matches(user, workspace_id: int, filters: list[dict[str, Any]]) ->
         )
     except HttpError:
         return []
-    return list(result.get("data") or [])
+    rows = list(result.get("data") or [])
+    return [
+        row
+        for row in rows
+        if str((row.get("values") or {}).get("employment_status") or "") != "퇴사"
+    ]
 
 
 def find_self_employee(user, workspace_id: int) -> dict[str, Any]:

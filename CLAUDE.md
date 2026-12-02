@@ -51,3 +51,4 @@ applyTo: "**"
 | [mail_frontend.md](../docs/mail_frontend.md) | Daum·Naver 메일 계정, IMAP 조회, SMTP 발송, 에이전트·MCP |
 | [estimate_frontend.md](../docs/estimate_frontend.md) | 견적서 초안, 미리보기, PDF, 선택 메일 |
 | [attendance_frontend.md](../docs/attendance_frontend.md) | 출근·퇴근 버튼, 오늘 상태, 야근 신청·관리자 승인 |
+| [employee_frontend.md](../docs/employee_frontend.md) | 임직원 재직·휴직·퇴사, 퇴사 시 로그인 차단, 퇴사·복직 API |

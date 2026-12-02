@@ -57,6 +57,8 @@ async def get_user_from_access_token(token: str) -> Optional[User]:
                 return None
             await cache.aset(cache_key, user, timeout=AUTH_CACHE_TTL)
 
+        if not user.is_active:
+            return None
         return user
 
     except jwt.ExpiredSignatureError:

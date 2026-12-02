@@ -33,7 +33,7 @@ class CustomAuthMiddleware:
                         return await self.inner(scope, receive, send)
                     user_id = payload["user_id"]
                     user = await self.get_user(User, user_id)
-                    if user:
+                    if user and user.is_active:
                         scope["user"] = user
                     else:
                         scope["user"] = None

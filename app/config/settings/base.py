@@ -88,6 +88,7 @@ LOCAL_APPS = [
     "mcp_server",
     "workspace",
     "attendance",
+    "employee",
     "assistant",
     "document",
     "mail",

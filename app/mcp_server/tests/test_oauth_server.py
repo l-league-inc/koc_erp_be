@@ -97,7 +97,10 @@ class OAuthAuthorizationFlowTest(TestCase):
             payload["token_endpoint"],
             "https://api.koc-erp.co.kr/oauth/token",
         )
-        self.assertNotIn("registration_endpoint", payload)
+        self.assertEqual(
+            payload["registration_endpoint"],
+            "https://api.koc-erp.co.kr/oauth/register",
+        )
         self.assertNotIn("client_id_metadata_document_supported", payload)
         self.assertEqual(payload["code_challenge_methods_supported"], ["S256"])
         self.assertEqual(
@@ -507,6 +510,11 @@ class ClaudeCodeClientTest(TestCase):
 
         # 클라이언트별로 허용 범위가 섞이지 않는다.
         self.assertTrue(redirect_allowed_for_client(self.client_id, self.redirect_uri))
+        self.assertTrue(
+            redirect_allowed_for_client(
+                self.client_id, "https://claude.ai/api/mcp/auth_callback"
+            )
+        )
         self.assertFalse(
             redirect_allowed_for_client(
                 self.client_id, "https://chatgpt.com/connector_platform_oauth_redirect"
@@ -581,3 +589,86 @@ class ClaudeCodeClientTest(TestCase):
             response = self.client.get("/oauth/authorize", self.params)
         self.assertEqual(response.status_code, 400)
         self.assertNotIn("Location", response)
+
+
+class ClaudeHostedConnectorTest(TestCase):
+    """Claude Desktop·claude.ai 플러그인 커넥터: DCR + claude.ai 고정 콜백."""
+
+    redirect_uri = "https://claude.ai/api/mcp/auth_callback"
+
+    def setUp(self) -> None:
+        self.user = User.objects.create_user(
+            email="desktop@example.com",
+            password="password1234!",
+            status=User.UserStatusChoice.ACTIVE,
+        )
+        self.verifier = "d" * 43
+
+    def _login(self, client_id: str) -> str:
+        started = self.client.post("/oauth/authorize", {
+            "response_type": "code",
+            "client_id": client_id,
+            "redirect_uri": self.redirect_uri,
+            "scope": "koc_erp",
+            "state": "desktop-state",
+            "code_challenge": _challenge(self.verifier),
+            "code_challenge_method": "S256",
+            "resource": settings.MCP_RESOURCE_URL,
+            "email": "desktop@example.com",
+            "password": "password1234!",
+        })
+        self.assertEqual(started.status_code, 302)
+        location = urlsplit(started["Location"])
+        self.assertEqual(
+            f"{location.scheme}://{location.netloc}{location.path}", self.redirect_uri
+        )
+        return parse_qs(location.query)["code"][0]
+
+    def test_dcr_client_with_claude_callback_gets_tokens(self) -> None:
+        registered = self.client.post(
+            "/oauth/register",
+            data=json.dumps(
+                {
+                    "client_name": "Claude",
+                    "redirect_uris": [self.redirect_uri],
+                    "token_endpoint_auth_method": "client_secret_basic",
+                    "grant_types": ["authorization_code", "refresh_token"],
+                    "response_types": ["code"],
+                }
+            ),
+            content_type="application/json",
+        )
+        self.assertEqual(registered.status_code, 201)
+        client_id = registered.json()["client_id"]
+        secret = registered.json()["client_secret"]
+
+        code = self._login(client_id)
+        credentials = b64encode(f"{client_id}:{secret}".encode()).decode()
+        issued = self.client.post(
+            "/oauth/token",
+            {
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": self.redirect_uri,
+                "code_verifier": self.verifier,
+                "resource": settings.MCP_RESOURCE_URL,
+            },
+            HTTP_AUTHORIZATION=f"Basic {credentials}",
+        )
+        self.assertEqual(issued.status_code, 200)
+        user = async_to_sync(get_user_from_access_token)(issued.json()["access_token"])
+        self.assertEqual(user.id, self.user.id)
+
+    def test_claude_public_client_can_use_claude_callback(self) -> None:
+        code = self._login(settings.MCP_CLAUDE_CODE_CLIENT_ID)
+        issued = self.client.post(
+            "/oauth/token",
+            {
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": self.redirect_uri,
+                "client_id": settings.MCP_CLAUDE_CODE_CLIENT_ID,
+                "code_verifier": self.verifier,
+            },
+        )
+        self.assertEqual(issued.status_code, 200)

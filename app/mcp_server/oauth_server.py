@@ -36,6 +36,8 @@ AUTHORIZE_FIELDS = (
 _CHALLENGE_RE = re.compile(r"^[A-Za-z0-9_-]{43,128}$")
 _VERIFIER_RE = re.compile(r"^[A-Za-z0-9._~-]{43,128}$")
 _STABLE_REDIRECT = "https://chatgpt.com/connector_platform_oauth_redirect"
+# claude.ai 웹·Desktop·Cowork 커넥터가 쓰는 고정 콜백입니다.
+CLAUDE_HOSTED_REDIRECT = "https://claude.ai/api/mcp/auth_callback"
 _OAUTH_REDIRECT_HOSTS = frozenset(
     {
         "chatgpt.com",
@@ -91,6 +93,8 @@ def authorization_server_metadata() -> dict[str, Any]:
         "issuer": issuer,
         "authorization_endpoint": f"{issuer}/oauth/authorize",
         "token_endpoint": f"{issuer}/oauth/token",
+        # Claude Desktop·claude.ai는 플러그인 커넥터를 DCR로 등록합니다.
+        "registration_endpoint": f"{issuer}/oauth/register",
         "response_types_supported": ["code"],
         "grant_types_supported": ["authorization_code", "refresh_token"],
         "code_challenge_methods_supported": ["S256"],
@@ -143,9 +147,12 @@ def is_claude_code_client(client_id: str) -> bool:
 
 
 def redirect_allowed_for_client(client_id: str, redirect_uri: str) -> bool:
-    """Claude Code 클라이언트는 루프백만, 나머지는 기존 HTTPS 허용 목록만 씁니다."""
+    """Claude 공개 클라이언트는 루프백과 claude.ai 콜백만, 나머지는 HTTPS 허용 목록만 씁니다."""
     if is_claude_code_client(client_id):
-        return loopback_redirect_allowed(redirect_uri)
+        return (
+            loopback_redirect_allowed(redirect_uri)
+            or redirect_uri == CLAUDE_HOSTED_REDIRECT
+        )
     return redirect_uri_allowed(redirect_uri)
 
 
@@ -271,7 +278,7 @@ async def register_oauth_client(payload: dict[str, Any]) -> dict[str, Any]:
 
 async def client_can_use_redirect(client_id: str, redirect_uri: str) -> bool:
     if is_claude_code_client(client_id):
-        return loopback_redirect_allowed(redirect_uri)
+        return redirect_allowed_for_client(client_id, redirect_uri)
     if client_id == settings.MCP_OAUTH_CLIENT_ID or _is_chatgpt_cimd_client(client_id):
         return True
     client = await OAuthClient.objects.filter(client_id=client_id).afirst()
@@ -346,7 +353,7 @@ def _exact_redirect_uris() -> set[str]:
         for item in settings.MCP_OAUTH_EXTRA_REDIRECT_URIS.split(",")
         if item.strip()
     }
-    return {_STABLE_REDIRECT, *extras}
+    return {_STABLE_REDIRECT, CLAUDE_HOSTED_REDIRECT, *extras}
 
 
 def _resource_matches(resource: str) -> bool:

@@ -26,10 +26,23 @@ Claude Code에서 KOC ERP MCP(`/mcp`)를 쓰는 사내 플러그인입니다. �
 
 도구 이름은 `mcp__plugin_koc-erp_koc-erp__<도구>` 형태입니다.
 
+## Claude Desktop · claude.ai
+
+같은 플러그인을 zip으로 올립니다. 유료 요금제(Pro, Max, Team, Enterprise)만 됩니다.
+
+1. `clients/claude-plugin/koc-erp/` 내용을 zip으로 묶습니다. zip 최상위에 `.claude-plugin/plugin.json`과 `.mcp.json`이 있어야 합니다. 결과물은 `clients/claude-plugin/dist/`(git 제외)에 둡니다.
+2. Claude Desktop 왼쪽 **Customize → Plugins → Add → Upload plugin**에서 zip을 고릅니다.
+3. 플러그인 화면의 **Connectors**에서 `koc-erp`를 **Connect**하고 KOC ERP 계정으로 로그인합니다.
+
+Team·Enterprise는 Owner가 **Publish to org**로 조직에 배포할 수 있습니다.
+
+Desktop은 Anthropic 클라우드(`160.79.104.0/21`)에서 서버로 접속하고, 로그인 결과를 `https://claude.ai/api/mcp/auth_callback`으로 받습니다. 메타데이터의 `registration_endpoint`(`/oauth/register`)로 클라이언트를 자동 등록(DCR)합니다. `.mcp.json`의 `oauth.clientId`를 읽으면 `koc-erp-claude-code`로 붙어도 됩니다.
+
 ## 인증 방식
 
 - Claude Code는 `http://localhost:{임의 포트}/callback`으로 인가 코드를 받습니다.
-- `koc-erp-claude-code` 클라이언트만 루프백(`localhost`, `127.0.0.1`, `[::1]`) `http` 리다이렉트를 쓸 수 있습니다. 포트는 고정하지 않습니다. 이 클라이언트는 HTTPS 리다이렉트를 쓸 수 없고, ChatGPT 클라이언트와 동적 등록 클라이언트는 루프백을 쓸 수 없습니다.
+- `koc-erp-claude-code` 클라이언트만 루프백(`localhost`, `127.0.0.1`, `[::1]`) `http` 리다이렉트를 쓸 수 있습니다. 포트는 고정하지 않습니다. 이 클라이언트가 쓸 수 있는 HTTPS 리다이렉트는 `https://claude.ai/api/mcp/auth_callback` 하나뿐입니다. ChatGPT 클라이언트와 동적 등록 클라이언트는 루프백을 쓸 수 없습니다.
+- `https://claude.ai/api/mcp/auth_callback`은 허용 목록에 고정으로 들어 있어 DCR 등록에도 쓸 수 있습니다.
 - 시크릿이 없는 공개 클라이언트라 PKCE S256으로만 보호합니다. 토큰 요청에 `client_secret`이 없어도 됩니다.
 - refresh 토큰은 갱신할 때마다 새로 발급하고 이전 값은 `invalid_grant`로 거절합니다. ChatGPT 클라이언트는 기존처럼 같은 refresh 토큰을 유지합니다.
 - 액세스 토큰은 기존 MCP 토큰과 같습니다(`aud`가 MCP 주소, main 3일).

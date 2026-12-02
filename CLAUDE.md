@@ -52,3 +52,4 @@ applyTo: "**"
 | [estimate_frontend.md](../docs/estimate_frontend.md) | 견적서 초안, 미리보기, PDF, 선택 메일 |
 | [attendance_frontend.md](../docs/attendance_frontend.md) | 출근·퇴근 버튼, 오늘 상태, 야근 신청·관리자 승인 |
 | [employee_frontend.md](../docs/employee_frontend.md) | 임직원 재직·휴직·퇴사, 퇴사 시 로그인 차단, 퇴사·복직 API |
+| [leave_frontend.md](../docs/leave_frontend.md) | 연차 총·잔여 계산, 입사일·회계연도 기준, 휴가 신청·승인, 대표 추가 부여 |

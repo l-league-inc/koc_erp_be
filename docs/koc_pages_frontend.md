@@ -156,6 +156,8 @@ CSV에 값이 없어 시드가 미리 넣는 옵션:
 | `reason` | 휴가사유 | `text` |
 | `leave_type` | 휴가유형 | `select` |
 
+휴가 행은 서버가 규칙을 강제합니다. 멤버는 본인 휴가만 쓰고 `approval_status`는 늘 `대기`가 됩니다. `승인`된 행은 멤버가 고치거나 지울 수 없습니다. 연차·반차의 `days`는 서버가 다시 세고, 잔여 연차를 넘으면 409입니다. 자세한 계약은 [leave_frontend.md](leave_frontend.md)를 보세요.
+
 ### 출장 `trip`
 
 | slug | 이름 | 타입 |

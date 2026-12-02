@@ -799,7 +799,10 @@ def _employee_matches(user, workspace_id: int, filters: list[dict[str, Any]]) ->
 
 
 def find_self_employee(user, workspace_id: int) -> dict[str, Any]:
-    """계정 이메일과 같은 임직원을 먼저 찾고, 없으면 계정 이름과 제목이 같은 행을 찾습니다."""
+    """계정 이메일과 같은 임직원을 먼저 찾고, 없으면 계정 이름과 제목이 같은 행을 찾습니다.
+
+    이름 매칭은 `employee.identity.claimable_by_name` 규칙으로 남의 행을 잡지 않습니다.
+    """
     email = str(user.email or "").strip()
     name = str(user.name or "").strip()
     matches: list[dict[str, Any]] = []
@@ -810,11 +813,18 @@ def find_self_employee(user, workspace_id: int) -> dict[str, Any]:
             [{"property": "email", "op": "eq", "value": email}],
         )
     if not matches and name:
-        matches = _employee_matches(
+        from employee.identity import claimable_by_name
+
+        by_name = _employee_matches(
             user,
             workspace_id,
             [{"property": "title", "op": "eq", "value": name}],
         )
+        matched = claimable_by_name(user, workspace_id, [int(row["id"]) for row in by_name])
+        if matched.ambiguous:
+            return {"found": False, "matches": [{"id": row["id"], "title": row["title"]} for row in by_name]}
+        kept = set(matched.record_ids)
+        matches = [row for row in by_name if int(row["id"]) in kept]
     cards = [{"id": row["id"], "title": row["title"]} for row in matches]
     if len(cards) == 1:
         return {"found": True, "id": cards[0]["id"], "title": cards[0]["title"]}

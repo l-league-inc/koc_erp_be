@@ -9,6 +9,24 @@ from mcp_server.catalog import ToolSpec, build_catalog, tool_safety
 from mcp_server.executor import AsgiApiTransport, execute_tool
 
 
+SERVER_INSTRUCTIONS = (
+    "KOC ERP 업무 도구입니다. 모든 호출은 연결한 사용자 본인으로 실행되고, 권한은 서버가 매번 다시 확인합니다.\n"
+    "시작: workspace_list로 workspace_id를 찾고, database_list의 slug로 데이터베이스를 고른 뒤 record_query로 행을 찾습니다. "
+    "오늘 상황은 dashboard_summary, 내 연차는 leave_balance, 결재 대기는 approval_pending입니다.\n"
+    "권한: 근태·휴가·출장·지출·구매 신청은 본인 것만 만들고 상태는 대기입니다. "
+    "다른 임직원의 명부·근태·휴가·신청은 바꿀 수 없습니다. "
+    "MCP의 일반 저장(record_create, record_update)은 관리자여도 멤버 규칙입니다. "
+    "승인·반려는 관리자·소유자만 approval_decide로 하며, 부르기 전에 대상과 결과를 사용자에게 확인합니다. "
+    "퇴사·복직, 멤버 역할, 연차 부여·기준 변경, 삭제, 결제, 로그인은 이 연결로 할 수 없습니다. 앱에서 하도록 안내합니다.\n"
+    "출근 등록은 attendance_clock_in, 퇴근 등록은 attendance_clock_out, 야근은 overtime_request, 휴가는 leave_request, "
+    "출장은 trip_request, 지출은 expense_request, 구매는 purchase_request를 씁니다. 출퇴근 시각은 서버가 정합니다.\n"
+    "메일: mail_send와 estimate_send는 실제로 외부에 메일을 보냅니다. 받는 사람, 제목, 본문을 보여 주고 확인을 받은 뒤 한 번만 부릅니다.\n"
+    "견적: 미리보기는 estimate_draft의 docx_base64와 draft, PDF는 estimate_pdf의 pdf_base64입니다. 합계는 서버가 계산한 값을 씁니다.\n"
+    "회사 문서는 document_search로 찾고 document_get의 extracted_text로 읽습니다. 미디어 종류는 media_kind로 고릅니다.\n"
+    "쓰기 도구가 실패하면 자동으로 다시 부르지 않고 오류 문구를 사용자에게 전합니다."
+)
+
+
 def _handler(spec: ToolSpec, transport: AsgiApiTransport):
     async def handler(
         path_params: dict[str, Any] | None = None,
@@ -40,14 +58,7 @@ def build_mcp_http(django_app: Any) -> tuple[Any, Any]:
     transport = AsgiApiTransport(django_app)
     server = MCPServer(
         name="koc_erp",
-        instructions=(
-            "KOC ERP API입니다. 호출자의 JWT에 묶인 데이터만 조회하거나 생성합니다. "
-            "결제, 로그인, 삭제, 주문 생성, 관리자 기능은 제공하지 않습니다. "
-            "견적서 미리보기는 견적서 JSON 작성 도구의 docx_base64와 draft입니다. "
-            "PDF는 견적서 PDF JSON 작성 도구의 pdf_base64입니다. "
-            "합계는 서버가 계산한 값을 씁니다. 이 도구로 메일을 보내지 않습니다. "
-            "회사 문서는 검색한 뒤 상세의 extracted_text로 읽고, 미디어 종류는 media_kind로 고릅니다."
-        ),
+        instructions=SERVER_INSTRUCTIONS,
     )
     for spec in build_catalog():
         tool = server._tool_manager.add_tool(

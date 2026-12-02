@@ -1,11 +1,27 @@
+"""MCP로 공개하는 도구 목록입니다.
+
+공개 여부는 아래 `TOOLS` 레지스트리 하나로만 정합니다. summary 문구로 추측하지 않습니다.
+각 도구는 기존 REST API를 같은 사용자 토큰으로 부르므로 권한은 API와 guard가 그대로 판단합니다.
+
+- read: 조회만 합니다.
+- write: 호출자 본인 범위의 기록을 추가하거나 고칩니다. MCP 쓰기는 관리자여도 멤버 규칙입니다.
+- decide: 관리자·소유자 전용 승인·반려입니다. 서버가 역할을 다시 확인합니다.
+- send: 외부로 메일을 보냅니다.
+"""
+
 import copy
+import logging
 import re
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
-from api.security import AdminAuth, JWTAuth, WithdrawAuth
+from api.security import AdminAuth, JWTAuth, UserManagerAuth, WithdrawAuth
+
+logger = logging.getLogger("mcp_server")
+
+ToolKind = Literal["read", "write", "decide", "send"]
 
 DENIED_PREFIXES = (
     "/api/v1/payment",
@@ -20,41 +36,267 @@ DENIED_PREFIXES = (
     "/api/v2/apple",
     "/api/v1/toss",
     "/api/v1/auth",
+    "/api/v1/agent",
 )
-DENIED_PHRASES = (
-    "삭제",
-    "탈퇴",
-    "결제",
-    "승인",
-    "비밀번호",
-    "로그인",
-    "인증",
-    "선물",
-    "발급",
-    "웹훅",
-    "연결 해제",
-    "초대",
-    "재발송",
-    "nicepay",
-    "읽음 처리",
-    "조회수 증가",
-    "리워드 증가",
-    "푸시 알림 테스트",
-)
-CREATE_HINTS = ("생성", "등록", "작성", "조회")
-PAID_SUMMARY_PHRASES = ("AI 메시지", "이미지 생성", "학습 시작", "생성 요청")
 AUTH_ME_PATH = "/api/v1/auth/me"
-_PATH_SEGMENT = re.compile(r"[^A-Za-z0-9_]")
+_SUMMARY_TAG = re.compile(r"^\s*\[[A-Z]\]\s*")
 
-# 플러그인 스킬이 안내하는 도구만 공개한다.
-WORKSPACE_RECORD_PATCH = ("PATCH", "/api/v1/workspace/record/{record_id}")
-WORKBOT_PATCH = ("PATCH", "/api/v1/workbot/{workbot_id}")
-WORKBOT_RUN = ("POST", "/api/v1/workbot/{workbot_id}/run")
-WORKSPACE_SEARCH = ("POST", "/api/v1/workspace/search")
-DOCUMENT_SEARCH = ("GET", "/api/v1/document/{workspace_id}/file/search")
-DOCUMENT_DETAIL = ("GET", "/api/v1/document/{workspace_id}/file/{file_id}")
-DOCUMENT_DOWNLOAD = ("POST", "/api/v1/document/{workspace_id}/file/{file_id}/download")
+
+@dataclass(frozen=True)
+class ToolDef:
+    name: str
+    method: str
+    path: str
+    kind: ToolKind
+    manager_only: bool = False
+    note: str = ""
+
+
+_WS = "/api/v1/workspace"
+_DOC = "/api/v1/document/{workspace_id}"
+_MCP_WRITE_NOTE = (
+    "MCP로 저장하면 관리자여도 멤버 규칙을 따릅니다. 근태·휴가·출장·지출·구매 신청은 본인 것만, 상태는 대기로 저장됩니다. "
+    "다른 임직원의 명부 정보는 바꿀 수 없습니다. 승인·반려는 approval_decide를 씁니다."
+)
+_WORKBOT_OWNER_NOTE = "만든 사람이나 워크스페이스 관리자·소유자만 할 수 있습니다. 그 밖에는 403입니다."
+
+TOOLS: tuple[ToolDef, ...] = (
+    # 계정·알림
+    ToolDef("me", "GET", AUTH_ME_PATH, "read"),
+    ToolDef("notice_list", "GET", "/api/v1/notice", "read"),
+    ToolDef("notice_get", "GET", "/api/v1/notice/{notice_id}", "read"),
+    ToolDef("notification_list", "GET", "/api/v1/notification", "read"),
+    ToolDef("notification_unread_count", "GET", "/api/v1/notification/unread-count", "read"),
+    # 워크스페이스
+    ToolDef(
+        "workspace_list",
+        "GET",
+        _WS,
+        "read",
+        note="다른 도구에 넣을 workspace_id는 여기서 찾습니다.",
+    ),
+    ToolDef("workspace_get", "GET", _WS + "/{workspace_id}", "read"),
+    ToolDef("member_list", "GET", _WS + "/{workspace_id}/member", "read"),
+    ToolDef(
+        "database_list",
+        "GET",
+        _WS + "/database",
+        "read",
+        note=(
+            "slug로 데이터베이스를 고릅니다. 예: employees 임직원, attendance 근태, leave 휴가, trip 출장, "
+            "expense_request 지출 신청, purchase_request 구매 요청."
+        ),
+    ),
+    ToolDef("database_get", "GET", _WS + "/database/{database_id}", "read"),
+    ToolDef("template_list", "GET", _WS + "/database/{database_id}/template", "read"),
+    ToolDef(
+        "record_query",
+        "POST",
+        _WS + "/query",
+        "read",
+        note="database_id 또는 workspace_id와 database_slug로 행을 찾습니다. filters로 좁히고 한 번에 20행까지 받습니다.",
+    ),
+    ToolDef("record_get", "GET", _WS + "/record/{record_id}", "read"),
+    ToolDef(
+        "record_create",
+        "POST",
+        _WS + "/database/{database_id}/record",
+        "write",
+        note=_MCP_WRITE_NOTE
+        + " 출퇴근은 attendance_clock_in·attendance_clock_out, 휴가는 leave_request, "
+        "출장·지출·구매는 trip_request·expense_request·purchase_request를 먼저 씁니다.",
+    ),
+    ToolDef("record_update", "PATCH", _WS + "/record/{record_id}", "write", note=_MCP_WRITE_NOTE),
+    ToolDef("workspace_search", "POST", _WS + "/search", "read"),
+    ToolDef("record_comment_list", "GET", _WS + "/record/{record_id}/comment", "read"),
+    ToolDef(
+        "record_comment_create",
+        "POST",
+        _WS + "/record/{record_id}/comment",
+        "write",
+        note="댓글은 워크스페이스 멤버 모두가 봅니다. 이 연결로는 댓글을 지울 수 없습니다.",
+    ),
+    ToolDef("record_activity", "GET", _WS + "/record/{record_id}/activity", "read"),
+    ToolDef("page_list", "GET", _WS + "/{workspace_id}/page", "read"),
+    ToolDef("page_get", "GET", _WS + "/page/{page_id}", "read"),
+    ToolDef("page_block_list", "GET", _WS + "/page/{page_id}/block", "read"),
+    ToolDef(
+        "page_create",
+        "POST",
+        _WS + "/{workspace_id}/page",
+        "write",
+        note="새 문서 페이지를 만듭니다. 기존 페이지는 바꾸지 않습니다.",
+    ),
+    ToolDef(
+        "page_block_create",
+        "POST",
+        _WS + "/page/{page_id}/block",
+        "write",
+        note="문서 페이지에 블록을 하나 추가합니다. 기존 블록은 바꾸거나 지우지 않습니다. 관리자 전용 문서는 관리자만 씁니다.",
+    ),
+    # 대시보드
+    ToolDef("dashboard_summary", "GET", "/api/v1/dashboard/summary", "read"),
+    ToolDef("dashboard_activity", "GET", "/api/v1/dashboard/activity", "read"),
+    ToolDef(
+        "dashboard_leave",
+        "GET",
+        "/api/v1/dashboard/leave",
+        "read",
+        note="관리자는 전체 임직원, 멤버는 본인 연차만 받습니다.",
+    ),
+    # 근태
+    ToolDef("attendance_today", "GET", "/api/v1/attendance/today", "read"),
+    ToolDef(
+        "attendance_clock_in",
+        "POST",
+        "/api/v1/attendance/clock-in",
+        "write",
+        note="본인 출근을 지금 시각으로 기록합니다. 시각을 지정하거나 다른 사람 대신 찍을 수 없습니다.",
+    ),
+    ToolDef(
+        "attendance_clock_out",
+        "POST",
+        "/api/v1/attendance/clock-out",
+        "write",
+        note="본인 퇴근을 지금 시각으로 기록합니다. 시각을 지정하거나 다른 사람 대신 찍을 수 없습니다.",
+    ),
+    ToolDef(
+        "overtime_request",
+        "POST",
+        "/api/v1/attendance/overtime",
+        "write",
+        note="본인 오늘 근무에 야근 시간(분)을 신청합니다. 상태는 대기이고 관리자가 approval_decide로 결정합니다.",
+    ),
+    # 휴가
+    ToolDef(
+        "leave_balance",
+        "GET",
+        "/api/v1/leave/balance",
+        "read",
+        note="기본은 본인 연차입니다. employee_id로 다른 임직원을 보려면 관리자·소유자여야 합니다.",
+    ),
+    ToolDef("leave_balances", "GET", "/api/v1/leave/balances", "read", manager_only=True),
+    ToolDef(
+        "leave_request",
+        "POST",
+        "/api/v1/leave/request",
+        "write",
+        note="본인 휴가를 신청합니다. 상태는 대기이고 잔여 연차가 모자라면 409입니다.",
+    ),
+    ToolDef("leave_policy", "GET", "/api/v1/leave/policy", "read"),
+    ToolDef(
+        "leave_grants",
+        "GET",
+        "/api/v1/leave/grants",
+        "read",
+        note="멤버는 본인 부여 내역만, 관리자는 전체를 봅니다.",
+    ),
+    # 결재 신청(본인)
+    ToolDef(
+        "trip_request",
+        "POST",
+        "/api/v1/approval/trip",
+        "write",
+        note="본인 출장을 신청합니다. 상태는 대기이고 관리자가 approval_decide로 결정합니다.",
+    ),
+    ToolDef(
+        "expense_request",
+        "POST",
+        "/api/v1/approval/expense",
+        "write",
+        note="본인 지출 신청을 올립니다. 상태는 대기입니다. 말하지 않은 금액은 만들지 않습니다.",
+    ),
+    ToolDef(
+        "purchase_request",
+        "POST",
+        "/api/v1/approval/purchase",
+        "write",
+        note=(
+            "본인 구매 요청을 올립니다. 상태는 대기입니다. "
+            "품목·거래처는 record_query로 inventory·clients에서 id를 찾아 넣습니다."
+        ),
+    ),
+    # 결재
+    ToolDef(
+        "approval_pending",
+        "GET",
+        "/api/v1/approval/pending",
+        "read",
+        note="관리자·소유자는 전체, 멤버는 본인 대기 건만 받습니다. approval_decide에 kind와 record_id를 그대로 넘깁니다.",
+    ),
+    ToolDef(
+        "approval_decide",
+        "POST",
+        "/api/v1/approval/decide",
+        "decide",
+        manager_only=True,
+        note="approval_pending에서 고른 건 하나를 승인 또는 반려합니다.",
+    ),
+    # 워크봇
+    ToolDef("workbot_list", "GET", "/api/v1/workbot", "read"),
+    ToolDef("workbot_stats", "GET", "/api/v1/workbot/stats", "read"),
+    ToolDef("workbot_runs", "GET", "/api/v1/workbot/run", "read"),
+    ToolDef("workbot_create", "POST", "/api/v1/workbot", "write"),
+    ToolDef("workbot_update", "PATCH", "/api/v1/workbot/{workbot_id}", "write", note=_WORKBOT_OWNER_NOTE),
+    ToolDef("workbot_run", "POST", "/api/v1/workbot/{workbot_id}/run", "write", note=_WORKBOT_OWNER_NOTE),
+    ToolDef(
+        "workbot_run_confirm",
+        "POST",
+        "/api/v1/workbot/run/{run_id}/confirm",
+        "write",
+        note="확인 대기 중인 실행을 반영합니다. " + _WORKBOT_OWNER_NOTE,
+    ),
+    # 회사 문서함
+    ToolDef("document_spaces", "GET", _DOC + "/space", "read"),
+    ToolDef("document_folders", "GET", _DOC + "/folder", "read"),
+    ToolDef("document_files", "GET", _DOC + "/file", "read"),
+    ToolDef("document_search", "GET", _DOC + "/file/search", "read"),
+    ToolDef("document_get", "GET", _DOC + "/file/{file_id}", "read"),
+    ToolDef("document_mail_history", "GET", _DOC + "/file/{file_id}/mail", "read"),
+    ToolDef("document_download", "POST", _DOC + "/file/{file_id}/download", "read"),
+    # 메일
+    ToolDef("mail_accounts", "GET", "/api/v1/mail/account", "read"),
+    ToolDef("mail_list", "GET", "/api/v1/mail/messages", "read"),
+    ToolDef("mail_get", "GET", "/api/v1/mail/messages/{uid}", "read"),
+    ToolDef("mail_send", "POST", "/api/v1/mail/send", "send"),
+    # 견적
+    ToolDef("estimate_draft", "POST", "/api/v1/estimate/documents/json", "write"),
+    ToolDef(
+        "estimate_from_instruction",
+        "POST",
+        "/api/v1/estimate/documents/from-instruction/json",
+        "write",
+    ),
+    ToolDef("estimate_pdf", "POST", "/api/v1/estimate/documents/pdf/json", "write"),
+    ToolDef(
+        "estimate_send",
+        "POST",
+        "/api/v1/estimate/documents/send",
+        "send",
+        note="견적서 PDF를 만들어 본인 메일 계정으로 보냅니다. 견적 초안(draft)은 estimate_draft 응답을 그대로 씁니다.",
+    ),
+    # 웹
+    ToolDef("web_search", "POST", "/api/v1/search", "read"),
+)
+
+TOOL_BY_ENDPOINT: dict[tuple[str, str], ToolDef] = {(tool.method, tool.path): tool for tool in TOOLS}
+PUBLIC_ENDPOINTS = frozenset(TOOL_BY_ENDPOINT)
+
+WORKSPACE_SEARCH = ("POST", _WS + "/search")
+DOCUMENT_SEARCH = ("GET", _DOC + "/file/search")
+DOCUMENT_DETAIL = ("GET", _DOC + "/file/{file_id}")
+DOCUMENT_DOWNLOAD = ("POST", _DOC + "/file/{file_id}/download")
 DOCUMENT_MEDIA_READS = frozenset({DOCUMENT_SEARCH, DOCUMENT_DETAIL})
+SEARCH_POSTS = frozenset({("POST", "/api/v1/search")})
+ESTIMATE_POSTS = frozenset(
+    {
+        ("POST", "/api/v1/estimate/documents/json"),
+        ("POST", "/api/v1/estimate/documents/from-instruction/json"),
+        ("POST", "/api/v1/estimate/documents/pdf/json"),
+    }
+)
+# 조회처럼 보이지만 공개 조회수를 올리는 GET입니다.
+VIEW_COUNT_GETS = frozenset({("GET", "/api/v1/notice/{notice_id}")})
 _MEDIA_READ_NOTE = (
     "공유 문서함 이미지는 장면 설명, 오디오는 앞 180초 전사, 영상은 장면 설명이 extracted_text에 있습니다. "
     "영상 요약(description_ko)은 첫 장면만입니다. "
@@ -63,68 +305,7 @@ _MEDIA_READ_NOTE = (
     "kind 쿼리로 그 종류만 고를 수 있습니다. "
     "다운로드 URL은 첨부 주소라 내용을 대신 읽지 못합니다. 작은 파일은 300초 뒤 만료됩니다."
 )
-PUBLIC_ENDPOINTS = frozenset(
-    {
-        ("GET", "/api/v1/auth/me"),
-        ("GET", "/api/v1/notice"),
-        ("GET", "/api/v1/notice/{notice_id}"),
-        ("GET", "/api/v1/notification"),
-        ("GET", "/api/v1/notification/unread-count"),
-        ("GET", "/api/v1/workspace"),
-        ("GET", "/api/v1/workspace/database"),
-        ("GET", "/api/v1/workspace/database/{database_id}"),
-        ("GET", "/api/v1/workspace/{workspace_id}/member"),
-        ("GET", "/api/v1/workspace/record/{record_id}"),
-        ("POST", "/api/v1/workspace/query"),
-        ("POST", "/api/v1/workspace/search"),
-        ("GET", "/api/v1/workspace/{workspace_id}/page"),
-        ("GET", "/api/v1/workspace/page/{page_id}"),
-        ("POST", "/api/v1/workspace/database/{database_id}/record"),
-        WORKSPACE_RECORD_PATCH,
-        ("GET", "/api/v1/workbot"),
-        ("GET", "/api/v1/workbot/stats"),
-        ("GET", "/api/v1/workbot/run"),
-        ("POST", "/api/v1/workbot"),
-        WORKBOT_PATCH,
-        WORKBOT_RUN,
-        ("GET", "/api/v1/document/{workspace_id}/space"),
-        ("GET", "/api/v1/document/{workspace_id}/folder"),
-        ("GET", "/api/v1/document/{workspace_id}/file"),
-        ("GET", "/api/v1/document/{workspace_id}/file/search"),
-        ("GET", "/api/v1/document/{workspace_id}/file/{file_id}"),
-        ("GET", "/api/v1/document/{workspace_id}/file/{file_id}/mail"),
-        ("POST", "/api/v1/document/{workspace_id}/file/{file_id}/download"),
-        ("GET", "/api/v1/mail/account"),
-        ("GET", "/api/v1/mail/messages"),
-        ("GET", "/api/v1/mail/messages/{uid}"),
-        ("POST", "/api/v1/mail/send"),
-        ("POST", "/api/v1/estimate/documents/json"),
-        ("POST", "/api/v1/estimate/documents/from-instruction/json"),
-        ("POST", "/api/v1/estimate/documents/pdf/json"),
-        ("POST", "/api/v1/search"),
-    }
-)
-SEARCH_POSTS = frozenset(
-    {
-        ("POST", "/api/v1/search"),
-    }
-)
-ESTIMATE_POSTS = frozenset(
-    {
-        ("POST", "/api/v1/estimate/documents/json"),
-        ("POST", "/api/v1/estimate/documents/from-instruction/json"),
-        ("POST", "/api/v1/estimate/documents/pdf/json"),
-    }
-)
-OPEN_WORLD_POSTS = frozenset()
-# 조회처럼 보이지만 공개 조회수를 올리는 GET입니다.
-VIEW_COUNT_GETS = frozenset(
-    {
-        ("GET", "/api/v1/notice/{notice_id}"),
-    }
-)
-# 호출자의 데이터를 덮어쓰거나 지우는 쓰기입니다. 공개 게시는 아닙니다.
-DESTRUCTIVE_WRITES = frozenset()
+_PATH_SEGMENT = re.compile(r"[^A-Za-z0-9_]")
 
 
 @dataclass(frozen=True)
@@ -151,6 +332,7 @@ def full_path(prefix: str, path: str) -> str:
 
 
 def tool_name(method: str, path: str) -> str:
+    """레지스트리 밖 엔드포인트를 가리킬 때 쓰는 자동 이름입니다."""
     parts = [method.lower()]
     for segment in path.strip("/").split("/"):
         if segment.startswith("{") and segment.endswith("}"):
@@ -162,27 +344,16 @@ def tool_name(method: str, path: str) -> str:
     return "_".join(parts)
 
 
-def _unique_name(base: str, used: set[str]) -> str:
-    name = base[:128]
-    if name not in used:
-        used.add(name)
-        return name
-    index = 2
-    while True:
-        suffix = f"_{index}"
-        candidate = base[: 128 - len(suffix)] + suffix
-        if candidate not in used:
-            used.add(candidate)
-            return candidate
-        index += 1
-
-
 def _callbacks(operation: Any) -> list[Any]:
     return list(operation.auth_callbacks or [])
 
 
 def is_blocked_auth(operation: Any) -> bool:
-    return any(isinstance(callback, (AdminAuth, WithdrawAuth)) for callback in _callbacks(operation))
+    """시스템 관리자, 탈퇴, 유저 등록 관리자 인증을 쓰는 API는 MCP로 열지 않습니다."""
+    return any(
+        isinstance(callback, (AdminAuth, WithdrawAuth, UserManagerAuth))
+        for callback in _callbacks(operation)
+    )
 
 
 def is_customer_auth(operation: Any) -> bool:
@@ -192,24 +363,8 @@ def is_customer_auth(operation: Any) -> bool:
     return any(isinstance(callback, JWTAuth) for callback in callbacks)
 
 
-def has_denied_phrase(path: str, summary: str) -> bool:
-    blob = f"{path} {summary}".lower()
-    return any(phrase.lower() in blob for phrase in DENIED_PHRASES)
-
-
 def is_denied_prefix(path: str) -> bool:
     return any(path == prefix or path.startswith(prefix + "/") for prefix in DENIED_PREFIXES)
-
-
-def is_paid_external(method: str, path: str, summary: str) -> bool:
-    if method == "POST" and (
-        path == "/api/v1/train"
-        or path.startswith("/api/v1/train/")
-        or path == "/api/v1/generate"
-        or path.startswith("/api/v1/generate/")
-    ):
-        return True
-    return any(phrase in summary for phrase in PAID_SUMMARY_PHRASES)
 
 
 def has_upload(operation: Any) -> bool:
@@ -219,55 +374,25 @@ def has_upload(operation: Any) -> bool:
     return False
 
 
-def is_workspace_record_patch(method: str, path: str) -> bool:
-    return (method, path) == WORKSPACE_RECORD_PATCH
-
-
-def is_workbot_patch(method: str, path: str) -> bool:
-    return (method, path) == WORKBOT_PATCH
-
-
 def is_exposed(method: str, path: str, operation: Any) -> bool:
-    if (method, path) not in PUBLIC_ENDPOINTS:
-        return False
-    if method not in {"GET", "POST"} and not is_workspace_record_patch(
-        method, path
-    ) and not is_workbot_patch(method, path):
+    """레지스트리에 있고, 방어 조건을 모두 지나는 API만 공개합니다."""
+    if (method, path) not in TOOL_BY_ENDPOINT:
         return False
     if not operation.include_in_schema or operation.deprecated:
         return False
     if has_upload(operation) or "{user_id}" in path:
         return False
     summary = operation.summary or ""
-    if is_paid_external(method, path, summary):
-        return False
     if "[A]" in summary and "[C]" not in summary:
-        return False
-    if path.startswith("/api/v1/myrealtrip") and not is_customer_auth(operation):
         return False
     if path == AUTH_ME_PATH and method == "GET":
         return True
     if is_denied_prefix(path):
         return False
-    if method == "GET":
-        if is_blocked_auth(operation):
-            return False
-        return is_customer_auth(operation) or not _callbacks(operation)
-    if is_workspace_record_patch(method, path) or is_workbot_patch(method, path):
-        if not is_customer_auth(operation):
-            return False
-        return "수정" in summary
-    if (method, path) == WORKBOT_RUN:
-        if not is_customer_auth(operation):
-            return False
-        return "실행" in summary
-    if path.startswith("/api/v1/auth"):
-        return False
-    if not is_customer_auth(operation):
-        return False
-    if (method, path) == WORKSPACE_SEARCH:
+    if method == "GET" and not _callbacks(operation):
+        # 공지처럼 로그인 없이 읽는 공개 조회입니다.
         return True
-    return any(hint in summary for hint in CREATE_HINTS)
+    return is_customer_auth(operation)
 
 
 def inline_schema(schema: dict[str, Any]) -> dict[str, Any]:
@@ -347,6 +472,8 @@ def build_input_schema(operation: Any) -> tuple[dict[str, Any], bool, bool, bool
             required.append("path_params")
     if query_schema is not None:
         properties["query"] = query_schema
+        if query_schema.get("required"):
+            required.append("query")
     if body_schema is not None:
         properties["body"] = body_schema
         required.append("body")
@@ -360,16 +487,23 @@ def build_input_schema(operation: Any) -> tuple[dict[str, Any], bool, bool, bool
     return schema, path_schema is not None, query_schema is not None, body_schema is not None
 
 
+def tool_kind(method: str, path: str) -> ToolKind:
+    tool = TOOL_BY_ENDPOINT.get((method, path))
+    if tool is not None:
+        return tool.kind
+    return "read" if method == "GET" else "write"
+
+
 def tool_safety(method: str, path: str) -> dict[str, Any]:
-    """OpenAI 심사에 필요한 hint와 한 문장 justification입니다."""
+    """클라이언트 확인 정책에 쓰는 hint와 한 문장 justification입니다."""
     key = (method, path)
+    kind = tool_kind(method, path)
     view_count = key in VIEW_COUNT_GETS
-    search = key in SEARCH_POSTS
-    workspace_search = key == WORKSPACE_SEARCH
-    open_world = key in OPEN_WORLD_POSTS or search
-    destructive = key in OPEN_WORLD_POSTS or key in DESTRUCTIVE_WRITES
-    read_only = (method == "GET" and not view_count) or search or workspace_search
-    if search:
+    web_search = key in SEARCH_POSTS
+    read_only = kind == "read" and not view_count and key != DOCUMENT_DOWNLOAD
+    open_world = web_search or kind == "send"
+    destructive = kind in {"decide", "send"}
+    if web_search:
         justifications = {
             "read_only_justification": "웹을 검색해 결과만 돌려주며 워크스페이스에는 쓰지 않습니다.",
             "open_world_justification": "공개 웹을 조회합니다. 글이나 댓글을 게시하지 않습니다.",
@@ -381,17 +515,17 @@ def tool_safety(method: str, path: str) -> dict[str, Any]:
             "open_world_justification": "새 글을 올리지 않고 해당 글의 조회 횟수만 증가합니다.",
             "destructive_justification": "글, 댓글, 계정 데이터를 지우거나 덮어쓰지 않습니다.",
         }
+    elif key == DOCUMENT_DOWNLOAD:
+        justifications = {
+            "read_only_justification": "다운로드 이력을 남기고 첨부 URL을 돌려줍니다. 작은 파일은 300초 뒤 만료되고 큰 파일은 더 깁니다. 파일 내용은 바꾸지 않습니다.",
+            "open_world_justification": "KOC ERP API만 호출하고 공개 인터넷에 글을 올리지 않습니다.",
+            "destructive_justification": "파일을 지우거나 덮어쓰지 않습니다.",
+        }
     elif read_only:
         justifications = {
             "read_only_justification": "연결된 계정의 데이터를 조회만 하며 저장소를 바꾸지 않습니다.",
             "open_world_justification": "KOC ERP API만 호출하고 공개 인터넷에 글을 올리지 않습니다.",
             "destructive_justification": "삭제, 덮어쓰기, 권한 회수처럼 되돌리기 어려운 동작을 하지 않습니다.",
-        }
-    elif open_world:
-        justifications = {
-            "read_only_justification": "공개 글을 남겨 상태를 바꿉니다.",
-            "open_world_justification": "다른 사용자가 볼 수 있는 글이나 댓글을 게시합니다.",
-            "destructive_justification": "플러그인에는 삭제 도구가 없어 게시된 글을 이 연결로 되돌릴 수 없습니다.",
         }
     elif key in ESTIMATE_POSTS:
         justifications = {
@@ -399,17 +533,23 @@ def tool_safety(method: str, path: str) -> dict[str, Any]:
             "open_world_justification": "KOC ERP API만 호출하고 공개 인터넷에 글을 올리지 않습니다.",
             "destructive_justification": "기존 데이터를 지우거나 덮어쓰지 않고 결제하지 않습니다.",
         }
-    elif key == DOCUMENT_DOWNLOAD:
+    elif kind == "decide":
         justifications = {
-            "read_only_justification": "다운로드 이력을 남기고 첨부 URL을 돌려줍니다. 작은 파일은 300초 뒤 만료되고 큰 파일은 더 깁니다. 파일 내용은 바꾸지 않습니다.",
-            "open_world_justification": "KOC ERP API만 호출하고 공개 인터넷에 글을 올리지 않습니다.",
-            "destructive_justification": "파일을 지우거나 덮어쓰지 않습니다.",
+            "read_only_justification": "신청의 승인 상태를 바꾸고 신청자에게 알립니다.",
+            "open_world_justification": "KOC ERP 안에서만 바뀌고 공개 인터넷에 글을 올리지 않습니다.",
+            "destructive_justification": "승인·반려는 신청자의 기록을 확정하며 이 연결로 되돌릴 수 없습니다. 관리자·소유자만 할 수 있습니다.",
+        }
+    elif kind == "send":
+        justifications = {
+            "read_only_justification": "호출자의 메일 계정으로 메일을 보냅니다.",
+            "open_world_justification": "회사 밖 받는 사람에게 메일이 나갑니다.",
+            "destructive_justification": "보낸 메일은 되돌릴 수 없습니다. 기존 데이터를 지우지는 않습니다.",
         }
     else:
         justifications = {
             "read_only_justification": "연결된 계정의 데이터에 기록을 저장하므로 조회 전용이 아닙니다.",
-            "open_world_justification": "변경은 호출자의 데이터 안에만 있고 외부 공개 게시가 아닙니다.",
-            "destructive_justification": "기록을 추가하거나 저장하며 기존 데이터를 지우거나 결제하지 않습니다.",
+            "open_world_justification": "변경은 워크스페이스 안에만 있고 외부 공개 게시가 아닙니다.",
+            "destructive_justification": "기록을 추가하거나 고치며 지우거나 결제하지 않습니다.",
         }
     return {
         "read_only": read_only,
@@ -419,10 +559,21 @@ def tool_safety(method: str, path: str) -> dict[str, Any]:
     }
 
 
+def clean_summary(summary: str) -> str:
+    return _SUMMARY_TAG.sub("", summary or "").strip()
+
+
 def _description(method: str, path: str, summary: str, detail: str) -> str:
-    lines = [summary or f"{method} {path}"]
+    key = (method, path)
+    tool = TOOL_BY_ENDPOINT.get(key)
+    kind = tool_kind(method, path)
+    lines = [clean_summary(summary) or f"{method} {path}"]
     if detail and detail != summary:
         lines.append(detail.strip())
+    if tool is not None and tool.note:
+        lines.append(tool.note)
+    if tool is not None and tool.manager_only:
+        lines.append("워크스페이스 관리자·소유자 전용입니다. 멤버가 부르면 403이며 서버가 역할을 다시 확인합니다.")
     lines.append(f"{method} {path}")
     lines.append(
         "path_params, query, body 중 이 API에 필요한 값만 넣습니다. 사용자는 토큰으로 결정됩니다."
@@ -431,11 +582,11 @@ def _description(method: str, path: str, summary: str, detail: str) -> str:
         lines.append(
             "연결된 계정을 답할 때는 email과 name을 알려 줍니다. 정수 사용자 id는 이 응답에 없으므로 말하지 않습니다."
         )
-    if (method, path) in VIEW_COUNT_GETS:
+    if key in VIEW_COUNT_GETS:
         lines.append(
             "이 조회는 해당 글의 공개 조회수를 1 올립니다. 글 내용과 댓글은 바꾸지 않습니다."
         )
-    if (method, path) in ESTIMATE_POSTS:
+    if key in ESTIMATE_POSTS:
         if path.endswith("/pdf/json"):
             lines.append(
                 "응답의 pdf_base64가 견적서 PDF입니다. draft는 편집에 다시 넣는 초안입니다. "
@@ -450,68 +601,86 @@ def _description(method: str, path: str, summary: str, detail: str) -> str:
                 "장비는 6대까지이고 한 대는 부품 한 줄과 작업시간 한 줄입니다. "
                 "말하지 않은 단가는 만들지 않습니다. 견적 레코드는 저장하지 않습니다."
             )
-    if (method, path) == WORKSPACE_SEARCH:
+    if key == WORKSPACE_SEARCH:
         lines.append(
             "레코드와 문서 페이지를 제목, 속성 텍스트, 블록 본문으로 찾습니다. "
             "응답 data의 kind는 record 또는 page입니다. 워크스페이스에 저장하지 않습니다. "
             "실패해도 자동으로 다시 호출하지 않습니다."
         )
-    elif (method, path) == DOCUMENT_DOWNLOAD:
+    elif key == DOCUMENT_DOWNLOAD:
         lines.append(
             "다운로드 이력을 남기고 첨부 URL을 돌려줍니다. 작은 파일은 300초 뒤 만료되고 큰 파일은 더 깁니다. "
             "이 URL로 이미지, 음성, 영상 내용을 읽지 못합니다. 본문은 문서 상세의 extracted_text입니다. "
             "실패해도 자동으로 다시 호출하지 않습니다."
         )
-    elif (method, path) in SEARCH_POSTS:
+    elif key in SEARCH_POSTS:
         lines.append(
             "응답 results는 title, url, content, score입니다. 워크스페이스에 저장하지 않습니다. "
             "검색어는 400자 이하입니다. 실패해도 자동으로 다시 호출하지 않습니다."
         )
-    elif method == "POST":
+    elif kind == "decide":
+        lines.append(
+            "결정은 이 연결로 되돌릴 수 없습니다. 부르기 전에 대상(신청자, 기간·금액)과 승인·반려를 사용자에게 확인합니다. "
+            "실패해도 자동으로 다시 호출하지 않습니다."
+        )
+    elif kind == "send":
+        lines.append(
+            "외부로 메일이 나갑니다. 받는 사람, 제목, 본문(첨부)을 사용자에게 보여 주고 확인을 받은 뒤 한 번만 부릅니다. "
+            "실패해도 자동으로 다시 호출하지 않습니다."
+        )
+    elif method == "POST" and kind == "write":
         lines.append("이 호출은 데이터를 만들 수 있습니다. 실패해도 자동으로 다시 호출하지 않습니다.")
-    if (method, path) in DOCUMENT_MEDIA_READS:
+    if key in DOCUMENT_MEDIA_READS:
         lines.append(_MEDIA_READ_NOTE)
     if method == "PATCH":
-        lines.append("이 호출은 레코드 값을 수정합니다. 레코드를 지우지는 않습니다.")
+        lines.append("이 호출은 보낸 값만 고칩니다. 지우지는 않습니다.")
     lines.append(tool_safety(method, path)["justifications"]["read_only_justification"])
     text = "\n".join(lines)
     return text[:4000]
 
 
-def build_catalog() -> list[ToolSpec]:
+def _iter_operations():
     from config.urls import base_api
 
-    used: set[str] = set()
-    specs: list[ToolSpec] = []
     for prefix, router in base_api._routers:
         for route_path, path_view in router.path_operations.items():
             for operation in path_view.operations:
                 for method in operation.methods:
-                    http_method = method.upper()
-                    path = full_path(prefix, route_path)
-                    if not is_exposed(http_method, path, operation):
-                        continue
-                    summary = operation.summary or operation.view_func.__name__
-                    schema, accepts_path, accepts_query, accepts_body = build_input_schema(
-                        operation
-                    )
-                    specs.append(
-                        ToolSpec(
-                            name=_unique_name(tool_name(http_method, path), used),
-                            method=http_method,
-                            path=path,
-                            summary=summary,
-                            description=_description(
-                                http_method,
-                                path,
-                                summary,
-                                operation.description or "",
-                            ),
-                            input_schema=schema,
-                            accepts_path=accepts_path,
-                            accepts_query=accepts_query,
-                            accepts_body=accepts_body,
-                        )
-                    )
-    specs.sort(key=lambda spec: (spec.path, spec.method))
+                    yield method.upper(), full_path(prefix, route_path), operation
+
+
+def build_catalog() -> list[ToolSpec]:
+    specs: list[ToolSpec] = []
+    seen: set[tuple[str, str]] = set()
+    for http_method, path, operation in _iter_operations():
+        key = (http_method, path)
+        if key in seen or not is_exposed(http_method, path, operation):
+            continue
+        seen.add(key)
+        tool = TOOL_BY_ENDPOINT[key]
+        summary = clean_summary(operation.summary or "") or operation.view_func.__name__
+        schema, accepts_path, accepts_query, accepts_body = build_input_schema(operation)
+        specs.append(
+            ToolSpec(
+                name=tool.name,
+                method=http_method,
+                path=path,
+                summary=summary,
+                description=_description(
+                    http_method,
+                    path,
+                    operation.summary or "",
+                    operation.description or "",
+                ),
+                input_schema=schema,
+                accepts_path=accepts_path,
+                accepts_query=accepts_query,
+                accepts_body=accepts_body,
+            )
+        )
+    missing = sorted(tool.name for key, tool in TOOL_BY_ENDPOINT.items() if key not in seen)
+    if missing:
+        logger.warning("mcp tools without a public route: %s", ", ".join(missing))
+    order = {tool.name: index for index, tool in enumerate(TOOLS)}
+    specs.sort(key=lambda spec: order[spec.name])
     return specs

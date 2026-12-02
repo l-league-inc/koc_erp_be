@@ -88,6 +88,10 @@ audience: frontend
 - 등록 직후 멤버 관리 목록을 다시 조회한다.
 - 마지막 owner의 변경·내보내기 버튼은 비활성으로 둔다.
 
+## 내 정보 수정 `PATCH /api/v1/auth/me`
+
+본인이 바꿀 수 있는 칸은 `name`, `nickname`, `phone_number`, `profile_image`, `address_type`, `postal_code`, `address`, `address_detail`, `birth_date`, `marketing_agree`, `push_notification`뿐입니다. 그 밖의 키(`permission_type`, `status`, `type`, `is_employee`, 소셜·결제 연동 값 등)는 보내도 무시합니다. 권한과 직원 여부는 관리자 등록·퇴사 처리로만 바뀝니다.
+
 ## 비범위
 
 - 임시 비밀번호 메일 발송, 초대 링크, 일괄 등록(CSV)

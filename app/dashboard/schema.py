@@ -28,6 +28,7 @@ class AttendanceSummarySchema(Schema):
 class FormsBreakdownSchema(Schema):
     leave: int = Field(description="승인 대기 휴가")
     expense: int = Field(description="승인 대기 지출 신청서")
+    trip: int = Field(0, description="승인 대기 출장 신청")
 
 
 class PendingItemSchema(Schema):
@@ -37,7 +38,7 @@ class PendingItemSchema(Schema):
     label: str = Field(description="항목 이름")
     description: str = Field(description="항목 설명")
     count: int = Field(description="건수")
-    breakdown: Optional[FormsBreakdownSchema] = Field(None, description="forms 항목만: 휴가·지출 건수")
+    breakdown: Optional[FormsBreakdownSchema] = Field(None, description="forms 항목만: 휴가·지출·출장 건수")
 
 
 class PendingSchema(Schema):

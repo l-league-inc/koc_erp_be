@@ -21,7 +21,7 @@ MORNING = datetime(2026, 11, 26, 9, 1, 2)
 EVENING = datetime(2026, 11, 26, 18, 5, 0)
 
 
-class AttendanceApiTests(TestCase):
+class AttendanceFixture(TestCase):
     def setUp(self):
         self.client = TestAsyncClient(router)
         self.user = User.objects.create_user(
@@ -103,6 +103,8 @@ class AttendanceApiTests(TestCase):
             RecordActivity.Source.USER,
         )
 
+
+class AttendanceApiTests(AttendanceFixture):
     async def test_clock_in_stamps_now_and_blocks_a_second_clock_in(self):
         person = await sync_to_async(self._person)("김근무", self.user.email)
         with patch("attendance.service.timezone.now", return_value=MORNING):
@@ -379,3 +381,28 @@ class AttendanceApiTests(TestCase):
             )
         self.assertEqual(past.exception.status_code, 403)
         self.assertEqual(past.exception.message, "근무일과 임직원은 본인 오늘 기록만 만들 수 있습니다.")
+
+
+class AttendanceMcpTests(AttendanceFixture):
+    """MCP로 찍은 출퇴근은 본인 기록만 남고, 복제로 시각을 만들 수 없습니다."""
+
+    def test_clock_in_through_mcp_is_logged_as_mcp(self):
+        from attendance.service import clock_in
+
+        self._person("김근무", self.user.email)
+        with patch("attendance.service.timezone.now", return_value=MORNING):
+            status = clock_in(self.user, self.workspace.id, RecordActivity.Source.MCP)
+        record = Record.objects.get(id=status["record_id"])
+        self.assertEqual(record.activities.order_by("-id").first().source, RecordActivity.Source.MCP)
+
+    def test_member_cannot_duplicate_a_clocked_row(self):
+        from attendance.service import clock_in
+        from workspace.utils import duplicate_record
+
+        member = self._member()
+        self._person("이멤버", member.email)
+        with patch("attendance.service.timezone.now", return_value=MORNING):
+            status = clock_in(member, self.workspace.id)
+        with self.assertRaises(HttpError) as caught:
+            duplicate_record(member, status["record_id"], RecordActivity.Source.USER)
+        self.assertEqual(caught.exception.status_code, 403)

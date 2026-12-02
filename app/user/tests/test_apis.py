@@ -274,6 +274,31 @@ class TestAuth(TestCase):
         self.assertEqual(data.get("type"), "member")
         self.assertEqual(data.get("push_notification"), True)
 
+    async def test_update_me_cannot_raise_privileges(self):
+        """권한·상태·직원 여부는 내 정보 수정으로 바꿀 수 없습니다."""
+        headers = await self.authenticate()
+        response = await self.client.patch(
+            "/me",
+            json={
+                "name": "새이름",
+                "permission_type": "admin",
+                "status": "S",
+                "is_employee": True,
+                "type": "admin",
+                "toss_ci": "fake",
+                "is_withdrawn": True,
+            },
+            headers=headers,
+        )
+        self.assertEqual(response.status_code, 200)
+        user = await User.objects.aget(id=self.user.id)
+        self.assertEqual(user.name, "새이름")
+        self.assertEqual(user.permission_type, User.UserPermissionTypeChoices.CUSTOMER)
+        self.assertFalse(user.is_employee)
+        self.assertEqual(user.type, "member")
+        self.assertFalse(user.is_withdrawn)
+        self.assertNotEqual(user.status, "S")
+
     async def test_logout(self):
         """로그아웃 테스트 - 쿠키 방식"""
         headers = await self.authenticate()

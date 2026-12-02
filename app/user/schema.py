@@ -106,30 +106,31 @@ class TokenRefreshSchema(Schema):
     refresh: Optional[str] = Field(None, description="Refresh Token")
 
 
+SELF_EDITABLE_USER_FIELDS: tuple[str, ...] = (
+    "name",
+    "nickname",
+    "phone_number",
+    "profile_image",
+    "address_type",
+    "postal_code",
+    "address",
+    "address_detail",
+    "birth_date",
+    "marketing_agree",
+    "push_notification",
+)
+
+
 class UserUpdateSchema(ModelSchema):
+    """본인이 고칠 수 있는 표시용 필드만 받습니다.
+
+    권한(permission_type), 상태, 직원 여부, 소셜·결제 연동 값은 여기서 바꿀 수 없습니다.
+    """
+
     class Meta:
         model = User
-        exclude = (
-            "id",
-            "status",
-            "password",
-            "last_login",
-            "is_active",
-            "is_staff",
-            "is_superuser",
-            "date_joined",
-            "first_name",
-            "last_name",
-            "groups",
-            "user_permissions",
-            "email",
-        )
-
-    @field_validator("type", check_fields=False)
-    def user_type_check(cls, value: str):
-        if value not in User.UserTypeChoices.values:
-            raise HttpError(400, "올바르지 않은 유저 타입입니다.")
-        return value
+        fields = SELF_EDITABLE_USER_FIELDS
+        fields_optional = "__all__"
 
 
 class AdminUserUpdateSchema(ModelSchema):

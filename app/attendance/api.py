@@ -3,6 +3,7 @@ from ninja import Router
 
 from api.security import jwt_auth
 from attendance import service
+from workspace.utils import activity_source
 from attendance.schema import (
     AttendanceActionSchema,
     AttendanceStatusSchema,
@@ -32,7 +33,9 @@ async def today_api(request, workspace_id: int):
     auth=jwt_auth,
 )
 async def clock_in_api(request, payload: AttendanceActionSchema):
-    return await sync_to_async(service.clock_in)(request.auth, payload.workspace_id)
+    return await sync_to_async(service.clock_in)(
+        request.auth, payload.workspace_id, activity_source(request)
+    )
 
 
 @router.post(
@@ -43,7 +46,9 @@ async def clock_in_api(request, payload: AttendanceActionSchema):
     auth=jwt_auth,
 )
 async def clock_out_api(request, payload: AttendanceActionSchema):
-    return await sync_to_async(service.clock_out)(request.auth, payload.workspace_id)
+    return await sync_to_async(service.clock_out)(
+        request.auth, payload.workspace_id, activity_source(request)
+    )
 
 
 @router.post(
@@ -59,6 +64,7 @@ async def request_overtime_api(request, payload: OvertimeRequestSchema):
         payload.workspace_id,
         payload.minutes,
         payload.reason,
+        activity_source(request),
     )
 
 
@@ -75,4 +81,5 @@ async def decide_overtime_api(request, payload: OvertimeDecisionSchema):
         payload.workspace_id,
         payload.record_id,
         payload.decision,
+        activity_source(request),
     )

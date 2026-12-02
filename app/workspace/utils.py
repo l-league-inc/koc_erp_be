@@ -1869,6 +1869,7 @@ def create_record(
 ) -> dict[str, Any]:
     from attendance.guard import guard_attendance_write
     from employee.employment import apply_employment_change, check_employment_write
+    from employee.guard import guard_employee_write
     from approval.guard import guard_approval_write
     from leave.guard import guard_leave_write
     from workspace.access import require_content_write
@@ -1897,6 +1898,7 @@ def create_record(
     if data.get("values") is not None:
         values.update(data["values"])
     values[title_property(database).slug] = title
+    guard_employee_write(user, database, values, record, source=source, creating=True)
     guard_attendance_write(user, database, values, record, clock=clock, source=source)
     guard_leave_write(user, database, values, record, source=source)
     guard_approval_write(user, database, values, record, source=source)
@@ -1922,9 +1924,16 @@ def update_record(
     source: str,
     *,
     clock: bool = False,
+    manager_decision: bool = False,
 ) -> dict[str, Any]:
+    """레코드를 고칩니다.
+
+    manager_decision=True는 관리자 확인을 마친 전용 결정 서비스(휴가·야근·결재 승인·반려)만 넘깁니다.
+    이때는 MCP에서 불러도 guard가 관리자 규칙을 씁니다. 일반 저장은 늘 False입니다.
+    """
     from attendance.guard import guard_attendance_write
     from employee.employment import apply_employment_change, check_employment_write
+    from employee.guard import guard_employee_write, guard_record_body
     from approval.guard import guard_approval_write
     from leave.guard import guard_leave_write
     from workspace.access import require_content_write
@@ -1934,6 +1943,7 @@ def update_record(
     record = get_record(user, record_id)
     require_content_write(user, database=record.database)
     if data.get("blocks") is not None:
+        guard_record_body(user, record, source)
         lock_owner(record)
     edit = BodyEdit(record, user)
     before = _snapshot(record)
@@ -1946,6 +1956,7 @@ def update_record(
         values = {} if values is None else values
         values[title_property(record.database).slug] = title
     if values is not None:
+        guard_employee_write(user, record.database, values, record, source=source)
         guard_attendance_write(
             user,
             record.database,
@@ -1953,9 +1964,14 @@ def update_record(
             record,
             clock=clock,
             source=source,
+            decision=manager_decision,
         )
-        guard_leave_write(user, record.database, values, record, source=source)
-        guard_approval_write(user, record.database, values, record, source=source)
+        guard_leave_write(
+            user, record.database, values, record, source=source, decision=manager_decision
+        )
+        guard_approval_write(
+            user, record.database, values, record, source=source, decision=manager_decision
+        )
         employment = check_employment_write(user, record.database, values, record)
         apply_values(record, values)
         apply_employment_change(employment)
@@ -1980,11 +1996,13 @@ def update_record(
 def delete_record(user, record_id: int) -> None:
     from attendance.guard import reject_member_attendance_delete
     from approval.guard import reject_member_approval_delete
+    from employee.guard import reject_member_employee_delete
     from leave.guard import reject_member_leave_delete
     from workspace.access import require_content_write
 
     record = get_record(user, record_id)
     require_content_write(user, database=record.database)
+    reject_member_employee_delete(user, record)
     reject_member_attendance_delete(user, record)
     reject_member_leave_delete(user, record)
     reject_member_approval_delete(user, record)
@@ -2022,11 +2040,13 @@ def _reject_cycle(block: Block, parent: Block | None) -> None:
 
 @transaction.atomic
 def create_block(user, record_id: int, data: dict[str, Any], source: str) -> dict[str, Any]:
+    from employee.guard import guard_record_body
     from workspace.access import require_content_write
     from workspace.revisions import BodyEdit
 
     record = get_record(user, record_id)
     require_content_write(user, database=record.database)
+    guard_record_body(user, record, source)
     edit = BodyEdit(record, user)
     before = _block_snapshot(record)
     block_type = _validate_block_type(str(data.get("type") or ""))
@@ -2061,11 +2081,13 @@ def update_block(user, block_id: int, data: dict[str, Any], source: str) -> dict
     block = get_block(user, block_id)
     if block.record_id is None:
         return _update_page_block(user, block, data)
+    from employee.guard import guard_record_body
     from workspace.access import require_content_write
     from workspace.revisions import BodyEdit
 
     record = block.record
     require_content_write(user, database=record.database)
+    guard_record_body(user, record, source)
     edit = BodyEdit(record, user)
     before = _block_snapshot(record)
     if data.get("type") is not None:
@@ -2149,11 +2171,13 @@ def delete_block(user, block_id: int, source: str) -> None:
         edit.finish()
         publish_workspace_event(page.workspace_id, "block", "deleted", deleted_id, user.id)
         return
+    from employee.guard import guard_record_body
     from workspace.access import require_content_write
     from workspace.revisions import BodyEdit
 
     record = block.record
     require_content_write(user, database=record.database)
+    guard_record_body(user, record, source)
     edit = BodyEdit(record, user)
     before = _block_snapshot(record)
 
@@ -2745,9 +2769,11 @@ def restore_record(user, record_id: int) -> dict[str, Any]:
         raise HttpError(404, "휴지통에서 레코드를 찾을 수 없습니다.")
     if not _membership_exists(user, record.database.workspace_id):
         raise HttpError(403, "워크스페이스에 접근할 수 없습니다.")
+    from employee.guard import guard_record_body
     from workspace.access import require_content_write
 
     require_content_write(user, database=record.database)
+    guard_record_body(user, record)
     record.restore()
     publish_workspace_event(
         record.database.workspace_id, "record", "restored", record.id, user.id
@@ -2796,7 +2822,9 @@ def _copy_record_blocks(source: Record, target: Record) -> None:
 
 @transaction.atomic
 def duplicate_record(user, record_id: int, source: str) -> dict[str, Any]:
+    from attendance.guard import guard_attendance_write
     from employee.employment import apply_employment_change, check_employment_write
+    from employee.guard import guard_employee_write
     from approval.guard import guard_approval_write, reset_approval_copy
     from leave.guard import guard_leave_write, reset_leave_copy
     from workspace.access import require_content_write
@@ -2815,6 +2843,8 @@ def duplicate_record(user, record_id: int, source: str) -> dict[str, Any]:
     values[title_property(original.database).slug] = title
     reset_leave_copy(original.database, values)
     reset_approval_copy(original.database, values)
+    guard_employee_write(user, original.database, values, record, source=source, creating=True)
+    guard_attendance_write(user, original.database, values, record, source=source)
     guard_leave_write(user, original.database, values, record, source=source)
     guard_approval_write(user, original.database, values, record, source=source)
     employment = check_employment_write(user, original.database, values, record)

@@ -100,8 +100,12 @@ def guard_leave_write(
     record: Record | None = None,
     *,
     source: str = "",
+    decision: bool = False,
 ) -> None:
-    """휴가 레코드에 들어갈 값을 확인하고, 승인상태·사용일수를 맞춥니다."""
+    """휴가 레코드에 들어갈 값을 확인하고, 승인상태·사용일수를 맞춥니다.
+
+    decision=True는 관리자 확인을 마친 전용 결정 서비스(승인·반려)만 넘깁니다.
+    """
     if database.slug != LEAVE_SLUG or values is None:
         return
     stored = _stored_state(record)
@@ -113,7 +117,9 @@ def guard_leave_write(
     if incoming.key() == stored.key() and not is_new:
         return
     workspace_id = database.workspace_id
-    manager = _is_manager(user, workspace_id) and source == RecordActivity.Source.USER
+    manager = _is_manager(user, workspace_id) and (
+        source == RecordActivity.Source.USER or decision
+    )
     if manager:
         _manager_write(user, workspace_id, record, values, stored, incoming, is_new)
     else:

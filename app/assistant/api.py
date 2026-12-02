@@ -37,6 +37,7 @@ from assistant.schemas import (
 )
 from assistant.skillbook import create_skill, delete_skill, list_skills, update_skill
 from assistant.web_search import search_web
+from workspace.utils import activity_source
 from assistant.workbot import (
     confirm_run,
     create_workbot,
@@ -248,7 +249,7 @@ async def list_workbot_api(request):
     auth=jwt_auth,
 )
 async def create_workbot_api(request, payload: WorkbotWriteSchema):
-    bot = await sync_to_async(create_workbot)(request.auth, _dump(payload))
+    bot = await sync_to_async(create_workbot)(request.auth, _dump(payload), activity_source(request))
     return 201, bot
 
 
@@ -298,7 +299,9 @@ async def draft_workbot_api(request, payload: WorkbotDraftSchema):
     auth=jwt_auth,
 )
 async def run_workbot_api(request, workbot_id: int):
-    return await sync_to_async(run_workbot_by_id)(request.auth, workbot_id)
+    return await sync_to_async(run_workbot_by_id)(
+        request.auth, workbot_id, activity_source(request)
+    )
 
 
 @workbot_router.post(
@@ -309,7 +312,7 @@ async def run_workbot_api(request, workbot_id: int):
     auth=jwt_auth,
 )
 async def confirm_run_api(request, run_id: int):
-    return await sync_to_async(confirm_run)(request.auth, run_id)
+    return await sync_to_async(confirm_run)(request.auth, run_id, activity_source(request))
 
 
 @workbot_router.patch(
@@ -324,6 +327,7 @@ async def update_workbot_api(request, workbot_id: int, payload: WorkbotUpdateSch
         request.auth,
         workbot_id,
         _dump(payload, exclude_unset=True),
+        activity_source(request),
     )
 
 

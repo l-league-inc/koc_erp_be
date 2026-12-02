@@ -66,11 +66,18 @@ def guard_attendance_write(
     *,
     clock: bool = False,
     source: str = "",
+    decision: bool = False,
 ) -> None:
-    """멤버가 시각을 바꾸거나 야근을 승인된 것처럼 저장하지 못하게 합니다."""
+    """멤버가 시각을 바꾸거나 야근을 승인된 것처럼 저장하지 못하게 합니다.
+
+    관리자 권한은 사용자 화면에서 저장하거나(decision=False, source=user)
+    전용 결정 서비스가 부를 때(decision=True)만 씁니다. MCP·에이전트의 일반 저장은 멤버 규칙입니다.
+    """
     if clock or database.slug != "attendance" or not values:
         return
-    may_correct = _is_manager(user, database.workspace_id) and source == RecordActivity.Source.USER
+    may_correct = _is_manager(user, database.workspace_id) and (
+        source == RecordActivity.Source.USER or decision
+    )
     _reject_clock_changes(record, values, may_correct)
     _reject_identity_changes(user, database.workspace_id, record, values, may_correct)
     if not any(slug in values for slug in _OVERTIME_SLUGS):
@@ -212,10 +219,19 @@ def _self_employee_id(user, workspace_id: int) -> int:
     if name:
         from workspace.models import Record as EmployeeRecord
 
-        ids = _working(
-            employees,
-            EmployeeRecord.objects.filter(database=employees, title=name).values_list("id", flat=True),
-        )[:2]
+        from employee.identity import claimable_by_name
+
+        matched = claimable_by_name(
+            user,
+            workspace_id,
+            _working(
+                employees,
+                EmployeeRecord.objects.filter(database=employees, title=name).values_list("id", flat=True),
+            ),
+        )
+        if matched.ambiguous:
+            raise HttpError(400, "임직원 기록이 여러 건입니다.")
+        ids = matched.record_ids[:2]
         if len(ids) > 1:
             raise HttpError(400, "임직원 기록이 여러 건입니다.")
         if len(ids) == 1:

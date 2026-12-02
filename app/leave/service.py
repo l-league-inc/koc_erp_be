@@ -69,6 +69,7 @@ def request_leave(
     start_date: date,
     end_date: date | None,
     reason: str,
+    source: str = RecordActivity.Source.USER,
 ) -> dict[str, Any]:
     database = _leave_database(user, workspace_id)
     employee = _self_record(user, workspace_id)
@@ -104,12 +105,19 @@ def request_leave(
             user,
             database.id,
             {"title": title, "values": values},
-            RecordActivity.Source.USER,
+            source,
         )
     return _result(workspace_id, saved)
 
 
-def decide_leave(user, workspace_id: int, record_id: int, decision: str) -> dict[str, Any]:
+def decide_leave(
+    user,
+    workspace_id: int,
+    record_id: int,
+    decision: str,
+    source: str = RecordActivity.Source.USER,
+) -> dict[str, Any]:
+    """관리자가 휴가를 승인·반려합니다. MCP에서 불러도 관리자 확인 뒤 결정 경로로 저장합니다."""
     database = _leave_database(user, workspace_id)
     _require_manager(user, workspace_id, "관리자만 휴가를 승인할 수 있습니다.")
     if decision not in {APPROVED, "반려"}:
@@ -129,7 +137,8 @@ def decide_leave(user, workspace_id: int, record_id: int, decision: str) -> dict
             user,
             record.id,
             {"values": {"approval_status": decision}},
-            RecordActivity.Source.USER,
+            source,
+            manager_decision=True,
         )
     return _result(workspace_id, saved)
 

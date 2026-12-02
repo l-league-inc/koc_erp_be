@@ -31,7 +31,7 @@ def today_status(user, workspace_id: int) -> dict[str, Any]:
     return _status(employee, row, moment.date().isoformat())
 
 
-def clock_in(user, workspace_id: int) -> dict[str, Any]:
+def clock_in(user, workspace_id: int, source: str = RecordActivity.Source.USER) -> dict[str, Any]:
     database, slugs = _attendance(user, workspace_id)
     employee = _employee(user, workspace_id)
     moment = _moment()
@@ -51,7 +51,7 @@ def clock_in(user, workspace_id: int) -> dict[str, Any]:
                 user,
                 database.id,
                 {"title": f"{employee['title']} 출근", "values": values},
-                RecordActivity.Source.USER,
+                source,
                 clock=True,
             )
             return _status(employee, saved, today)
@@ -61,13 +61,13 @@ def clock_in(user, workspace_id: int) -> dict[str, Any]:
             user,
             int(row["id"]),
             {"values": {"check_in": stamp}},
-            RecordActivity.Source.USER,
+            source,
             clock=True,
         )
     return _status(employee, saved, today)
 
 
-def clock_out(user, workspace_id: int) -> dict[str, Any]:
+def clock_out(user, workspace_id: int, source: str = RecordActivity.Source.USER) -> dict[str, Any]:
     _database, _slugs = _attendance(user, workspace_id)
     employee = _employee(user, workspace_id)
     moment = _moment()
@@ -84,13 +84,19 @@ def clock_out(user, workspace_id: int) -> dict[str, Any]:
             user,
             int(row["id"]),
             {"values": {"check_out": stamp}},
-            RecordActivity.Source.USER,
+            source,
             clock=True,
         )
     return _status(employee, saved, today)
 
 
-def request_overtime(user, workspace_id: int, minutes: int, reason: str) -> dict[str, Any]:
+def request_overtime(
+    user,
+    workspace_id: int,
+    minutes: int,
+    reason: str,
+    source: str = RecordActivity.Source.USER,
+) -> dict[str, Any]:
     if isinstance(minutes, bool) or not isinstance(minutes, int) or minutes < 1 or minutes > 12 * 60:
         raise HttpError(400, "야근 시간은 1분 이상 720분 이하입니다.")
     database, _slugs = _attendance(user, workspace_id)
@@ -107,12 +113,19 @@ def request_overtime(user, workspace_id: int, minutes: int, reason: str) -> dict
             user,
             int(row["id"]),
             {"values": {"overtime_minutes": minutes, "overtime_reason": reason}},
-            RecordActivity.Source.USER,
+            source,
         )
     return _status(employee, saved, today)
 
 
-def decide_overtime(user, workspace_id: int, record_id: int, decision: str) -> dict[str, Any]:
+def decide_overtime(
+    user,
+    workspace_id: int,
+    record_id: int,
+    decision: str,
+    source: str = RecordActivity.Source.USER,
+) -> dict[str, Any]:
+    """관리자가 야근을 승인·반려합니다. MCP에서 불러도 관리자 확인 뒤 결정 경로로 저장합니다."""
     database, slugs = _attendance(user, workspace_id)
     membership = get_membership(user, workspace_id)
     if membership.role not in {WorkspaceMember.Role.OWNER, WorkspaceMember.Role.ADMIN}:
@@ -135,7 +148,8 @@ def decide_overtime(user, workspace_id: int, record_id: int, decision: str) -> d
         user,
         record.id,
         {"values": payload},
-        RecordActivity.Source.USER,
+        source,
+        manager_decision=True,
     )
     cards = (saved.get("values") or {}).get("employee") or []
     if not cards or not isinstance(cards[0], dict):

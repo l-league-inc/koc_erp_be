@@ -151,7 +151,7 @@ PAGES: tuple[dict[str, Any], ...] = (
         "page_name": "인사 / 근태 관리",
         "slug": "trip",
         "name": "출장",
-        "description": "출장 신청입니다.",
+        "description": "출장 신청과 승인입니다.",
         "icon": "map",
         "csv": "trip.csv",
         "columns": (
@@ -163,6 +163,13 @@ PAGES: tuple[dict[str, Any], ...] = (
             col("출장 목적", "purpose", Property.Type.TEXT),
             col("출장기간", "period", Property.Type.DATE),
             col("출장지", "destination", Property.Type.TEXT),
+            col(
+                "승인상태",
+                "approval_status",
+                Property.Type.STATUS,
+                options=("대기", "승인", "반려"),
+            ),
+            col("승인자", "approver", Property.Type.RELATION, relation="employees"),
         ),
     },
     {

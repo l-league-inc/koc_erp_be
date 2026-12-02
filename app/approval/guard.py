@@ -1,4 +1,4 @@
-"""지출 신청서·구매 요청 레코드 저장 규칙입니다.
+"""지출 신청서·구매 요청·출장 신청 레코드 저장 규칙입니다.
 
 표 편집, 에이전트, MCP 모두 같은 레코드 저장 경로를 타므로 여기서 한 번에 막습니다.
 
@@ -19,12 +19,23 @@ from workspace.models import Database, Property, PropertyValue, Record, RecordAc
 
 EXPENSE_SLUG = "expense_request"
 PURCHASE_SLUG = "purchase_request"
+TRIP_SLUG = "trip"
 APPROVAL_LABELS: dict[str, str] = {
     EXPENSE_SLUG: "지출 신청",
     PURCHASE_SLUG: "구매 요청",
+    TRIP_SLUG: "출장 신청",
 }
 APPROVAL_SLUGS = frozenset(APPROVAL_LABELS)
-_GUARDED_SLUGS = ("employee", "approval_status", "approver")
+# 신청자를 담는 관계 속성입니다. 출장은 예전부터 applicant를 씁니다.
+REQUESTER_SLUGS: dict[str, str] = {
+    EXPENSE_SLUG: "employee",
+    PURCHASE_SLUG: "employee",
+    TRIP_SLUG: "applicant",
+}
+
+
+def requester_slug(database_slug: str) -> str:
+    return REQUESTER_SLUGS.get(database_slug, "employee")
 
 
 @dataclass
@@ -38,7 +49,7 @@ class ApprovalState:
 
 
 def ensure_approval_properties(database: Database) -> None:
-    """승인상태 선택지(대기/승인/반려)가 없으면 붙입니다."""
+    """승인상태 선택지(대기/승인/반려)와 승인자 열이 없으면 붙입니다."""
     if database.slug not in APPROVAL_SLUGS:
         return
     status = ensure_property(
@@ -49,6 +60,16 @@ def ensure_approval_properties(database: Database) -> None:
         {"options": [dict(option) for option in STATUS_OPTIONS]},
     )
     _add_options(status, STATUS_OPTIONS)
+    if not database.properties.filter(slug="approver").exists():
+        employees = Database.objects.filter(workspace_id=database.workspace_id, slug="employees").first()
+        if employees is not None:
+            ensure_property(
+                database,
+                "approver",
+                "승인자",
+                Property.Type.RELATION,
+                {"database_id": employees.id},
+            )
 
 
 def guard_approval_write(
@@ -58,15 +79,21 @@ def guard_approval_write(
     record: Record | None = None,
     *,
     source: str = "",
+    decision: bool = False,
 ) -> None:
-    """신청 레코드에 들어갈 신청자·승인상태·승인자를 확인하고 맞춥니다."""
+    """신청 레코드에 들어갈 신청자·승인상태·승인자를 확인하고 맞춥니다.
+
+    decision=True는 관리자 확인을 마친 전용 결정 서비스(승인·반려)만 넘깁니다.
+    """
     if database.slug not in APPROVAL_SLUGS or values is None:
         return
     ensure_approval_properties(database)
     stored = _stored_state(record)
     incoming = _incoming_state(database, stored, values)
     workspace_id = database.workspace_id
-    manager = _is_manager(user, workspace_id) and source == RecordActivity.Source.USER
+    manager = _is_manager(user, workspace_id) and (
+        source == RecordActivity.Source.USER or decision
+    )
     if manager:
         _manager_write(user, database, record, values, stored, incoming)
     else:
@@ -111,14 +138,15 @@ def _member_write(
     self_id = _self_employee_id(user, workspace_id)
     if stored.employee_ids and self_id not in stored.employee_ids:
         raise HttpError(403, f"본인 {label}만 수정할 수 있습니다.")
-    if "employee" in values and incoming.employee_ids != [self_id]:
+    requester = requester_slug(database.slug)
+    if requester in values and incoming.employee_ids != [self_id]:
         raise HttpError(403, f"본인 {label}만 신청할 수 있습니다.")
     if incoming.status not in {"", WAITING} and incoming.status != stored.status:
         raise HttpError(403, f"{label} 승인 상태는 관리자만 바꿀 수 있습니다.")
     if incoming.approver_ids != stored.approver_ids:
         raise HttpError(403, "승인자는 관리자만 지정할 수 있습니다.")
-    if not stored.employee_ids and _has_property(database, "employee"):
-        values["employee"] = [self_id]
+    if not stored.employee_ids and _has_property(database, requester):
+        values[requester] = [self_id]
     values["approval_status"] = WAITING
     if stored.status != WAITING and record is not None:
         _notify_managers(user, workspace_id, record, label)
@@ -154,12 +182,13 @@ def _stored_state(record: Record | None) -> ApprovalState:
     state = ApprovalState()
     if record is None or record.pk is None:
         return state
+    requester = requester_slug(record.database.slug)
     rows = PropertyValue.objects.filter(
         record=record,
-        property__slug__in=_GUARDED_SLUGS,
+        property__slug__in=(requester, "approval_status", "approver"),
     ).values_list("property__slug", "text_value", "json_value")
     for slug, text, json_value in rows:
-        if slug == "employee":
+        if slug == requester:
             state.employee_ids = _safe_ids(json_value)
         elif slug == "approver":
             state.approver_ids = _safe_ids(json_value)
@@ -175,8 +204,9 @@ def _incoming_state(database: Database, stored: ApprovalState, values: dict[str,
         status=stored.status,
         approver_ids=list(stored.approver_ids),
     )
-    if "employee" in values:
-        state.employee_ids = _employee_ids(values["employee"])
+    requester = requester_slug(database.slug)
+    if requester in values:
+        state.employee_ids = _employee_ids(values[requester])
     if "approver" in values:
         state.approver_ids = _employee_ids(values["approver"])
     if "approval_status" in values:

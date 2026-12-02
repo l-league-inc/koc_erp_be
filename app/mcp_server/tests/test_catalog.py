@@ -1,74 +1,147 @@
 from django.test import SimpleTestCase
 
 from mcp_server.catalog import (
-    OPEN_WORLD_POSTS,
-    PUBLIC_ENDPOINTS,
+    TOOLS,
     VIEW_COUNT_GETS,
     build_catalog,
     tool_safety,
 )
-from mcp_server.server import _annotations, _meta
+from mcp_server.server import SERVER_INSTRUCTIONS, _annotations, _meta
+
+# 공개 도구가 바뀌면 이 목록과 docs/workspace.md의 MCP 표를 함께 고칩니다.
+EXPECTED_TOOLS = {
+    "me",
+    "notice_list",
+    "notice_get",
+    "notification_list",
+    "notification_unread_count",
+    "workspace_list",
+    "workspace_get",
+    "member_list",
+    "database_list",
+    "database_get",
+    "template_list",
+    "record_query",
+    "record_get",
+    "record_create",
+    "record_update",
+    "workspace_search",
+    "record_comment_list",
+    "record_comment_create",
+    "record_activity",
+    "page_list",
+    "page_get",
+    "page_block_list",
+    "page_create",
+    "page_block_create",
+    "dashboard_summary",
+    "dashboard_activity",
+    "dashboard_leave",
+    "attendance_today",
+    "attendance_clock_in",
+    "attendance_clock_out",
+    "overtime_request",
+    "leave_balance",
+    "leave_balances",
+    "leave_request",
+    "leave_policy",
+    "leave_grants",
+    "trip_request",
+    "expense_request",
+    "purchase_request",
+    "approval_pending",
+    "approval_decide",
+    "workbot_list",
+    "workbot_stats",
+    "workbot_runs",
+    "workbot_create",
+    "workbot_update",
+    "workbot_run",
+    "workbot_run_confirm",
+    "document_spaces",
+    "document_folders",
+    "document_files",
+    "document_search",
+    "document_get",
+    "document_mail_history",
+    "document_download",
+    "mail_accounts",
+    "mail_list",
+    "mail_get",
+    "mail_send",
+    "estimate_draft",
+    "estimate_from_instruction",
+    "estimate_pdf",
+    "estimate_send",
+    "web_search",
+}
 
 
-class CatalogFilterTests(SimpleTestCase):
+class CatalogTests(SimpleTestCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
         cls.specs = build_catalog()
+        cls.by_name = {spec.name: spec for spec in cls.specs}
         cls.endpoints = {(spec.method, spec.path) for spec in cls.specs}
 
-    def test_includes_notice_and_me(self):
-        self.assertIn(("GET", "/api/v1/notice"), self.endpoints)
-        self.assertIn(("GET", "/api/v1/auth/me"), self.endpoints)
+    def test_exact_tool_set(self):
+        self.assertEqual(set(self.by_name), EXPECTED_TOOLS)
+        self.assertEqual({tool.name for tool in TOOLS}, EXPECTED_TOOLS)
+        self.assertEqual(len(self.specs), len(TOOLS))
 
-    def test_excludes_admin_payment_auth_and_writes(self):
-        forbidden_prefixes = (
-            "/api/v1/payment",
-            "/api/v1/verify",
-            "/api/v1/scheduling",
-            "/api/v1/google-analytics",
-            "/api/v1/lab",
-            "/api/v1/product/secret",
-            "/api/v1/kakao",
-            "/api/v1/apple",
-            "/api/v1/toss",
-        )
+    def test_tool_names_are_unique_and_short(self):
+        names = [spec.name for spec in self.specs]
+        self.assertEqual(len(names), len(set(names)))
+        for name in names:
+            self.assertRegex(name, r"^[a-z][a-z_]{1,40}$")
+            self.assertFalse(name.startswith(("get_api", "post_api")), name)
+
+    def test_titles_drop_audience_tag(self):
+        for spec in self.specs:
+            self.assertFalse(spec.summary.startswith("["), spec.summary)
+
+    def test_no_delete_put_or_admin_management(self):
         for method, path in self.endpoints:
-            if method == "PATCH":
-                self.assertIn(
-                    path,
-                    {
-                        "/api/v1/workspace/record/{record_id}",
-                        "/api/v1/workbot/{workbot_id}",
-                    },
-                )
-            else:
-                self.assertIn(method, {"GET", "POST"})
-            self.assertFalse(
-                any(path == prefix or path.startswith(prefix + "/") for prefix in forbidden_prefixes),
-                path,
-            )
+            self.assertIn(method, {"GET", "POST", "PATCH"}, path)
             self.assertNotIn("{user_id}", path)
-        self.assertNotIn(("POST", "/api/v1/auth/login"), self.endpoints)
-        self.assertNotIn(("PATCH", "/api/v1/todo/{todo_id}"), self.endpoints)
-        self.assertNotIn(("DELETE", "/api/v1/todo/{todo_id}"), self.endpoints)
-        self.assertNotIn(("POST", "/api/v1/generate"), self.endpoints)
-        self.assertNotIn(("POST", "/api/v1/train"), self.endpoints)
-        self.assertNotIn(("GET", "/api/v1/cost/admin"), self.endpoints)
-        self.assertNotIn(("GET", "/api/v1/myrealtrip/v1/revenues"), self.endpoints)
-        self.assertNotIn(("GET", "/api/v1/notification/test"), self.endpoints)
+        patches = {path for method, path in self.endpoints if method == "PATCH"}
+        self.assertEqual(
+            patches,
+            {"/api/v1/workspace/record/{record_id}", "/api/v1/workbot/{workbot_id}"},
+        )
+        forbidden = {
+            ("POST", "/api/v1/auth/login"),
+            ("PATCH", "/api/v1/auth/me"),
+            ("POST", "/api/v1/auth/admin-signup"),
+            ("POST", "/api/v1/employee/resign"),
+            ("POST", "/api/v1/employee/reinstate"),
+            ("POST", "/api/v1/leave/grant"),
+            ("PUT", "/api/v1/leave/policy"),
+            ("POST", "/api/v1/leave/decide"),
+            ("POST", "/api/v1/attendance/overtime/decide"),
+            ("POST", "/api/v1/workspace/{workspace_id}/member"),
+            ("GET", "/api/v1/workspace/{workspace_id}/member/manage"),
+            ("PUT", "/api/v1/workspace/page/{page_id}/block"),
+            ("POST", "/api/v1/workspace/page/{page_id}/restore"),
+            ("POST", "/api/v1/workspace/record/{record_id}/restore"),
+            ("POST", "/api/v1/workbot/draft"),
+            ("GET", "/api/v1/dashboard/mail"),
+            ("GET", "/api/v1/notification/read-all"),
+            ("GET", "/api/v1/notification/test"),
+            ("PUT", "/api/v1/mail/account"),
+            ("POST", "/api/v1/document/{workspace_id}/upload"),
+            ("POST", "/api/v1/estimate/documents"),
+            ("POST", "/api/v1/estimate/documents/pdf"),
+        }
+        self.assertFalse(forbidden & self.endpoints, forbidden & self.endpoints)
+        self.assertFalse(any(path.startswith("/api/v1/agent") for _m, path in self.endpoints))
         self.assertFalse(
-            any("AI 메시지" in spec.summary for spec in self.specs)
+            any(path.startswith("/api/v1/auth") and path != "/api/v1/auth/me" for _m, path in self.endpoints)
         )
 
-    def test_only_skill_endpoints_are_public(self):
-        self.assertTrue(self.endpoints <= PUBLIC_ENDPOINTS)
-        self.assertNotIn(("POST", "/api/v1/order"), self.endpoints)
-        self.assertNotIn(("POST", "/api/v1/rental/order"), self.endpoints)
-        self.assertNotIn(("POST", "/api/v1/rental/inquiry"), self.endpoints)
-        self.assertNotIn(("POST", "/api/v1/aws/upload"), self.endpoints)
-
-    def test_annotations_and_justifications(self):
+    def test_annotations_follow_kind(self):
+        kinds = {tool.name: tool.kind for tool in TOOLS}
         for spec in self.specs:
             safety = tool_safety(spec.method, spec.path)
             annotations = _annotations(spec)
@@ -77,126 +150,87 @@ class CatalogFilterTests(SimpleTestCase):
             self.assertEqual(annotations.open_world_hint, safety["open_world"])
             self.assertEqual(annotations.destructive_hint, safety["destructive"])
             self.assertEqual(annotations.idempotent_hint, safety["read_only"])
-            self.assertTrue(meta["read_only_justification"])
-            self.assertTrue(meta["open_world_justification"])
-            self.assertTrue(meta["destructive_justification"])
-            if (spec.method, spec.path) in OPEN_WORLD_POSTS:
-                self.assertTrue(safety["open_world"])
-                self.assertTrue(safety["destructive"])
+            for key in ("read_only_justification", "open_world_justification", "destructive_justification"):
+                self.assertTrue(meta[key])
+            kind = kinds[spec.name]
+            if kind == "decide":
+                self.assertTrue(safety["destructive"], spec.name)
+                self.assertFalse(safety["read_only"], spec.name)
+            elif kind == "send":
+                self.assertTrue(safety["open_world"], spec.name)
+                self.assertTrue(safety["destructive"], spec.name)
+            elif kind == "write":
+                self.assertFalse(safety["read_only"], spec.name)
+                self.assertFalse(safety["destructive"], spec.name)
             elif (spec.method, spec.path) in VIEW_COUNT_GETS:
                 self.assertFalse(safety["read_only"])
-                self.assertFalse(safety["destructive"])
             elif spec.method == "GET":
-                self.assertTrue(safety["read_only"])
-                self.assertFalse(safety["open_world"])
-                self.assertFalse(safety["destructive"])
+                self.assertTrue(safety["read_only"], spec.name)
+                self.assertFalse(safety["destructive"], spec.name)
 
-    def test_review_findings_match_real_side_effects(self):
-        by_path = {(spec.method, spec.path): spec for spec in self.specs}
-        self.assertNotIn(("GET", "/api/v1/flower"), self.endpoints)
-        self.assertNotIn(("POST", "/api/v1/todo"), self.endpoints)
-        for key in VIEW_COUNT_GETS:
-            self.assertIn("조회수를 1", by_path[key].description)
+    def test_manager_and_send_tools_explain_confirmation(self):
+        decide = self.by_name["approval_decide"]
+        self.assertIn("관리자·소유자 전용", decide.description)
+        self.assertIn("사용자에게 확인", decide.description)
+        self.assertIn("관리자·소유자 전용", self.by_name["leave_balances"].description)
+        for name in ("mail_send", "estimate_send"):
+            self.assertIn("확인을 받은 뒤 한 번만", self.by_name[name].description)
+        self.assertIn("멤버 규칙", self.by_name["record_update"].description)
+        self.assertIn("만든 사람이나", self.by_name["workbot_update"].description)
+
+    def test_server_instructions_state_permission_rules(self):
+        self.assertNotIn("메일을 보내지 않습니다", SERVER_INSTRUCTIONS)
+        self.assertIn("approval_decide", SERVER_INSTRUCTIONS)
+        self.assertIn("다른 임직원", SERVER_INSTRUCTIONS)
 
     def test_auth_me_tells_email_and_name_without_user_id(self):
-        spec = next(item for item in self.specs if item.path == "/api/v1/auth/me")
+        spec = self.by_name["me"]
         self.assertIn("email", spec.description)
-        self.assertIn("name", spec.description)
         self.assertIn("정수 사용자 id", spec.description)
 
-    def test_workspace_tools_allow_read_create_update_not_delete(self):
-        self.assertIn(("GET", "/api/v1/workspace"), self.endpoints)
-        self.assertIn(("GET", "/api/v1/workspace/database"), self.endpoints)
-        self.assertIn(
-            ("GET", "/api/v1/workspace/database/{database_id}"),
-            self.endpoints,
-        )
-        self.assertIn(("GET", "/api/v1/workspace/record/{record_id}"), self.endpoints)
-        self.assertIn(("POST", "/api/v1/workspace/query"), self.endpoints)
-        self.assertIn(
-            ("POST", "/api/v1/workspace/database/{database_id}/record"),
-            self.endpoints,
-        )
-        self.assertIn(("PATCH", "/api/v1/workspace/record/{record_id}"), self.endpoints)
-        self.assertIn(("GET", "/api/v1/workspace/{workspace_id}/member"), self.endpoints)
-        self.assertIn(("GET", "/api/v1/workbot"), self.endpoints)
-        self.assertIn(("GET", "/api/v1/workbot/stats"), self.endpoints)
-        self.assertIn(("GET", "/api/v1/workbot/run"), self.endpoints)
-        self.assertIn(("POST", "/api/v1/workbot"), self.endpoints)
-        self.assertIn(("PATCH", "/api/v1/workbot/{workbot_id}"), self.endpoints)
-        self.assertIn(("POST", "/api/v1/workbot/{workbot_id}/run"), self.endpoints)
-        self.assertNotIn(("DELETE", "/api/v1/workbot/{workbot_id}"), self.endpoints)
-        self.assertNotIn(("POST", "/api/v1/workbot/draft"), self.endpoints)
-        self.assertNotIn(("POST", "/api/v1/workbot/run/{run_id}/confirm"), self.endpoints)
-        self.assertNotIn(("GET", "/api/v1/agent/session"), self.endpoints)
-        self.assertNotIn(("GET", "/api/v1/agent/session/{session_id}"), self.endpoints)
-        self.assertFalse(any(path.startswith("/api/v1/agent") for _method, path in self.endpoints))
-        self.assertIn(("POST", "/api/v1/workspace/search"), self.endpoints)
-        self.assertIn(("GET", "/api/v1/workspace/{workspace_id}/page"), self.endpoints)
-        self.assertIn(("GET", "/api/v1/workspace/page/{page_id}"), self.endpoints)
-        self.assertNotIn(("POST", "/api/v1/workspace/{workspace_id}/page"), self.endpoints)
-        self.assertNotIn(("PATCH", "/api/v1/workspace/page/{page_id}"), self.endpoints)
-        self.assertNotIn(("DELETE", "/api/v1/workspace/page/{page_id}"), self.endpoints)
-        self.assertNotIn(("POST", "/api/v1/workspace/page/{page_id}/block"), self.endpoints)
-        self.assertNotIn(("GET", "/api/v1/workspace/page/{page_id}/block"), self.endpoints)
-        search = next(
-            item for item in self.specs if (item.method, item.path) == ("POST", "/api/v1/workspace/search")
-        )
-        self.assertNotIn("데이터를 만들 수 있습니다", search.description)
-        self.assertIn("저장하지 않습니다", search.description)
-        self.assertIn("문서 페이지", search.description)
-        safety = tool_safety(search.method, search.path)
-        self.assertTrue(safety["read_only"])
-        self.assertFalse(safety["open_world"])
-        self.assertFalse(safety["destructive"])
-        self.assertNotIn(("DELETE", "/api/v1/workspace/record/{record_id}"), self.endpoints)
-        self.assertNotIn(("POST", "/api/v1/workspace/database"), self.endpoints)
-        self.assertNotIn(
-            ("PATCH", "/api/v1/workspace/database/{database_id}"),
-            self.endpoints,
-        )
-        self.assertFalse(
-            any(method == "DELETE" and path.startswith("/api/v1/workspace") for method, path in self.endpoints)
-        )
+    def test_view_count_get_is_flagged(self):
+        spec = self.by_name["notice_get"]
+        self.assertIn("조회수를 1", spec.description)
 
-    def test_estimate_json_tools_are_public(self):
-        self.assertIn(("POST", "/api/v1/estimate/documents/json"), self.endpoints)
-        self.assertIn(
-            ("POST", "/api/v1/estimate/documents/from-instruction/json"),
-            self.endpoints,
-        )
-        self.assertIn(("POST", "/api/v1/estimate/documents/pdf/json"), self.endpoints)
-        self.assertNotIn(("POST", "/api/v1/estimate/documents"), self.endpoints)
-        self.assertNotIn(("POST", "/api/v1/estimate/documents/from-instruction"), self.endpoints)
-        self.assertNotIn(("POST", "/api/v1/estimate/documents/pdf"), self.endpoints)
-        self.assertNotIn(("POST", "/api/v1/estimate/documents/send"), self.endpoints)
-        spec = next(item for item in self.specs if item.path == "/api/v1/estimate/documents/json")
+    def test_workspace_search_and_query_are_reads(self):
+        for name in ("workspace_search", "record_query"):
+            spec = self.by_name[name]
+            safety = tool_safety(spec.method, spec.path)
+            self.assertTrue(safety["read_only"], name)
+            self.assertNotIn("데이터를 만들 수 있습니다", spec.description)
+        self.assertIn("문서 페이지", self.by_name["workspace_search"].description)
+
+    def test_estimate_json_tools(self):
+        spec = self.by_name["estimate_draft"]
         self.assertIn("docx_base64", spec.description)
-        self.assertIn("body", spec.input_schema["properties"])
         self.assertIn("devices", spec.input_schema["properties"]["body"]["properties"])
         safety = tool_safety(spec.method, spec.path)
         self.assertFalse(safety["read_only"])
-        self.assertFalse(safety["open_world"])
         self.assertFalse(safety["destructive"])
         self.assertIn("저장소에는 쓰지 않습니다", safety["justifications"]["read_only_justification"])
+        self.assertIn("pdf_base64", self.by_name["estimate_pdf"].description)
 
-    def test_web_search_is_public_read_of_the_open_web(self):
-        self.assertIn(("POST", "/api/v1/search"), self.endpoints)
-        self.assertFalse(any(path.startswith("/api/v1/agent") for _method, path in self.endpoints))
-        spec = next(item for item in self.specs if item.path == "/api/v1/search")
-        self.assertEqual(spec.method, "POST")
-        self.assertEqual(spec.name, "post_api_v1_search")
-        self.assertIn("body", spec.input_schema["properties"])
+    def test_web_search_is_open_world_read(self):
+        spec = self.by_name["web_search"]
         self.assertIn("query", spec.input_schema["properties"]["body"]["properties"])
-        self.assertIn("results", spec.description)
         safety = tool_safety(spec.method, spec.path)
         self.assertTrue(safety["read_only"])
         self.assertTrue(safety["open_world"])
         self.assertFalse(safety["destructive"])
-        self.assertIn("워크스페이스에는 쓰지 않습니다", safety["justifications"]["read_only_justification"])
-        self.assertIn("공개 웹을 조회합니다", safety["justifications"]["open_world_justification"])
 
-    def test_tool_names_are_unique(self):
-        names = [spec.name for spec in self.specs]
-        self.assertEqual(len(names), len(set(names)))
-        self.assertTrue(names)
+    def test_approval_decide_schema(self):
+        body = self.by_name["approval_decide"].input_schema["properties"]["body"]
+        self.assertEqual(set(body["required"]), {"workspace_id", "kind", "record_id", "decision"})
+        self.assertEqual(body["properties"]["decision"]["enum"], ["승인", "반려"])
+        self.assertIn("trip", body["properties"]["kind"]["enum"])
+
+    def test_request_tools_are_own_writes(self):
+        for name in ("attendance_clock_in", "attendance_clock_out", "trip_request", "expense_request", "purchase_request", "leave_request"):
+            spec = self.by_name[name]
+            safety = tool_safety(spec.method, spec.path)
+            self.assertFalse(safety["read_only"], name)
+            self.assertFalse(safety["destructive"], name)
+            self.assertIn("본인", spec.description, name)
+        trip = self.by_name["trip_request"].input_schema["properties"]["body"]
+        self.assertIn("start_date", trip["required"])
+        self.assertNotIn("applicant", trip["properties"])

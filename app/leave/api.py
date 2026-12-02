@@ -6,6 +6,7 @@ from ninja import Router
 
 from api.security import jwt_auth
 from leave import service
+from workspace.utils import activity_source
 from leave.schema import (
     LeaveBalanceSchema,
     LeaveDecisionSchema,
@@ -68,6 +69,7 @@ async def request_api(request, payload: LeaveRequestSchema):
         payload.start_date,
         payload.end_date,
         payload.reason,
+        activity_source(request),
     )
 
 
@@ -84,6 +86,7 @@ async def decide_api(request, payload: LeaveDecisionSchema):
         payload.workspace_id,
         payload.record_id,
         payload.decision,
+        activity_source(request),
     )
 
 

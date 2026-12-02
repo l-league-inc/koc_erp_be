@@ -21,6 +21,7 @@ from assistant.api import agent_router, search_router, workbot_router
 from attendance.api import router as attendance_router
 from employee.api import router as employee_router
 from leave.api import router as leave_router
+from approval.api import router as approval_router
 from dashboard.api import router as dashboard_router
 from document.api import router as document_router
 from estimate.api import router as estimate_router
@@ -92,6 +93,7 @@ base_api.add_router("api/v1/workspace", workspace_router)
 base_api.add_router("api/v1/attendance", attendance_router)
 base_api.add_router("api/v1/employee", employee_router)
 base_api.add_router("api/v1/leave", leave_router)
+base_api.add_router("api/v1/approval", approval_router)
 base_api.add_router("api/v1/agent", agent_router)
 base_api.add_router("api/v1/search", search_router)
 base_api.add_router("api/v1/workbot", workbot_router)

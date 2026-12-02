@@ -35,8 +35,8 @@ applyTo: "**"
 |------|------|
 | [models.md](../docs/models.md) | CommonModel, 소프트 삭제, 마이그레이션 절차, UniqueConstraint |
 | [api-design.md](../docs/api-design.md) | 라우터 등록, 인증, 페이지네이션, 에러 응답, 파일 업로드 |
-| [workspace.md](../docs/workspace.md) | Notion형 워크스페이스 모델, 권한, MCP, Hermes |
-| [claude_code_plugin.md](../docs/claude_code_plugin.md) | Claude Code·Desktop 플러그인 설치, 루프백·claude.ai OAuth, DCR, refresh 회전 |
+| [workspace.md](../docs/workspace.md) | Notion형 워크스페이스 모델, 권한, MCP 도구·권한 원칙, Hermes |
+| [claude_code_plugin.md](../docs/claude_code_plugin.md) | Claude Code·Desktop 플러그인 설치, 업무 스킬, 루프백·claude.ai OAuth, DCR, refresh 회전 |
 | [workspace_frontend.md](../docs/workspace_frontend.md) | KOC 워크스페이스 데이터베이스·레코드·조회 계약 |
 | [koc_pages_frontend.md](../docs/koc_pages_frontend.md) | 기본 페이지 묶음, CSV 데이터베이스 속성, 통합관리대장 |
 | [workspace_page_frontend.md](../docs/workspace_page_frontend.md) | 페이지 아이콘, 서식 블록, 댓글, 활동, 보기, 템플릿, 휴지통 |
@@ -55,3 +55,4 @@ applyTo: "**"
 | [employee_frontend.md](../docs/employee_frontend.md) | 임직원 재직·휴직·퇴사, 퇴사 시 로그인 차단, 퇴사·복직 API |
 | [leave_frontend.md](../docs/leave_frontend.md) | 연차 총·잔여 계산, 입사일·회계연도 기준, 휴가 신청·승인, 대표 추가 부여 |
 | [dashboard_frontend.md](../docs/dashboard_frontend.md) | 홈 대시보드: 출근·휴가 인원, 확인이 필요한 항목, 최근 활동, 메일 요약·긴급 메일, 임직원 연차 |
+| [approval_frontend.md](../docs/approval_frontend.md) | 출장·지출·구매 신청, 결재 대기 목록, 승인·반려(휴가·야근 포함) |

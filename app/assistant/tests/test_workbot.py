@@ -20,7 +20,7 @@ from workspace.utils import create_record
 User = get_user_model()
 
 
-class WorkbotApiTests(TestCase):
+class WorkbotFixture(TestCase):
     def setUp(self):
         self.client = TestAsyncClient(workbot_router)
         self.user = User.objects.create_user(
@@ -66,6 +66,8 @@ class WorkbotApiTests(TestCase):
             "user",
         )
 
+
+class WorkbotApiTests(WorkbotFixture):
     async def test_notify_run_creates_notification_and_stats(self):
         await self._create_waiting_record()
         workspace_id = await self._workspace_id()
@@ -220,3 +222,110 @@ class WorkbotApiTests(TestCase):
         await sync_to_async(bot.save)(update_fields=["enabled", "next_run_at"])
         await sync_to_async(call_command)("run_due_workbots")
         self.assertEqual(await sync_to_async(WorkbotRun.objects.count)(), 1)
+
+
+class WorkbotOwnershipTests(WorkbotFixture):
+    """남의 워크봇은 만든 사람이나 관리자만 바꾸거나 실행합니다."""
+
+    async def _member(self, email: str, role: str):
+        from workspace.models import WorkspaceMember
+
+        user = await sync_to_async(User.objects.create_user)(
+            email=email,
+            password="password1234!",
+            status=User.UserStatusChoice.ACTIVE,
+        )
+        workspace_id = await self._workspace_id()
+        await sync_to_async(WorkspaceMember.objects.create)(
+            workspace_id=workspace_id, user=user, role=role
+        )
+        return user
+
+    async def _owner_bot(self) -> int:
+        await self._create_waiting_record()
+        workspace_id = await self._workspace_id()
+        created = await self.client.post(
+            "/",
+            json={
+                "workspace_id": workspace_id,
+                "name": "대표 봇",
+                "database_slug": "hr",
+                "schedule": "* * * * *",
+                "spec": self._notify_spec(confirm=True),
+            },
+            headers=self.headers(),
+        )
+        return created.json()["id"]
+
+    async def test_member_cannot_change_run_or_confirm_someone_elses_bot(self):
+        from workspace.models import WorkspaceMember
+
+        bot_id = await self._owner_bot()
+        member = await self._member("member@example.com", WorkspaceMember.Role.MEMBER)
+        listed = await self.client.get("/", headers=self.headers(member))
+        self.assertIn(bot_id, [bot["id"] for bot in listed.json()])
+
+        patched = await self.client.patch(
+            f"/{bot_id}", json={"instruction": "몰래 바꾸기"}, headers=self.headers(member)
+        )
+        self.assertEqual(patched.status_code, 403)
+        ran = await self.client.post(f"/{bot_id}/run", headers=self.headers(member))
+        self.assertEqual(ran.status_code, 403)
+        deleted = await self.client.delete(f"/{bot_id}", headers=self.headers(member))
+        self.assertEqual(deleted.status_code, 403)
+
+        own_run = await self.client.post(f"/{bot_id}/run", headers=self.headers())
+        confirmed = await self.client.post(
+            f"/run/{own_run.json()['id']}/confirm", headers=self.headers(member)
+        )
+        self.assertEqual(confirmed.status_code, 403)
+
+    async def test_workspace_admin_can_manage_any_bot(self):
+        from workspace.models import WorkspaceMember
+
+        bot_id = await self._owner_bot()
+        admin = await self._member("admin@example.com", WorkspaceMember.Role.ADMIN)
+        patched = await self.client.patch(
+            f"/{bot_id}", json={"enabled": False}, headers=self.headers(admin)
+        )
+        self.assertEqual(patched.status_code, 200, patched.json())
+        self.assertFalse(patched.json()["enabled"])
+
+    async def test_bot_set_up_through_mcp_writes_as_mcp_on_schedule(self):
+        from workspace.models import RecordActivity
+        from workspace.utils import MCP_CLIENT_HEADER
+
+        workspace_id = await self._workspace_id()
+        created = await self.client.post(
+            "/",
+            json={
+                "workspace_id": workspace_id,
+                "name": "MCP 봇",
+                "database_slug": "hr",
+                "schedule": "* * * * *",
+                "spec": {
+                    "action": "create_record",
+                    "filters": [],
+                    "record": {"title": "MCP 예약 기록", "values": {"status": "대기"}},
+                },
+            },
+            headers={**self.headers(), MCP_CLIENT_HEADER: "mcp"},
+        )
+        self.assertEqual(created.status_code, 201, created.json())
+        bot = await sync_to_async(Workbot.objects.get)(id=created.json()["id"])
+        self.assertEqual(bot.write_source, RecordActivity.Source.MCP)
+        bot.next_run_at = timezone.now() - timedelta(minutes=2)
+        await sync_to_async(bot.save)(update_fields=["next_run_at"])
+        await sync_to_async(call_command)("run_due_workbots")
+        record = await sync_to_async(Record.objects.get)(title="MCP 예약 기록")
+        activity = await sync_to_async(lambda: record.activities.order_by("id").first())()
+        self.assertEqual(activity.source, RecordActivity.Source.MCP)
+
+        # 앱 화면에서 실행 명세를 다시 저장하면 사용자 출처로 돌아옵니다.
+        await self.client.patch(
+            f"/{bot.id}",
+            json={"spec": {"action": "create_record", "filters": [], "record": {"title": "앱 기록"}}},
+            headers=self.headers(),
+        )
+        await sync_to_async(bot.refresh_from_db)()
+        self.assertEqual(bot.write_source, RecordActivity.Source.USER)

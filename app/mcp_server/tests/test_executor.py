@@ -153,7 +153,7 @@ class ExecutorUnitTests(SimpleTestCase):
         self.assertIn("notice_id", str(caught.exception))
         self.assertEqual(transport.calls, [])
 
-    async def test_auth_me_omits_integer_user_id(self):
+    async def test_auth_me_returns_display_fields_only(self):
         transport = FakeTransport(
             ApiResult(
                 200,
@@ -161,7 +161,15 @@ class ExecutorUnitTests(SimpleTestCase):
                     "id": 1093,
                     "email": "member@example.com",
                     "name": "김민수",
-                    "profile": {"id": 44},
+                    "nickname": "민수",
+                    "phone_number": "010-1234-5678",
+                    "address": "서울",
+                    "birth_date": "1990-01-01",
+                    "permission_type": "customer",
+                    "toss_ci": "ci-value",
+                    "social_user_id": "kakao-1",
+                    "is_employee": True,
+                    "unread_notification_count": 3,
                 },
             )
         )
@@ -169,7 +177,7 @@ class ExecutorUnitTests(SimpleTestCase):
         try:
             rendered = await execute_tool(
                 _spec(
-                    name="get_api_v1_auth_me",
+                    name="me",
                     method="GET",
                     path="/api/v1/auth/me",
                     accepts_query=False,
@@ -182,10 +190,16 @@ class ExecutorUnitTests(SimpleTestCase):
         finally:
             current_access_token.reset(token_state)
         body = json.loads(rendered)
-        self.assertEqual(body["email"], "member@example.com")
-        self.assertEqual(body["name"], "김민수")
-        self.assertNotIn("id", body)
-        self.assertEqual(body["profile"]["id"], 44)
+        self.assertEqual(
+            body,
+            {
+                "email": "member@example.com",
+                "name": "김민수",
+                "nickname": "민수",
+                "is_employee": True,
+                "unread_notification_count": 3,
+            },
+        )
 
 
 class EstimateTimeoutTests(SimpleTestCase):

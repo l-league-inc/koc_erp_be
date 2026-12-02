@@ -13,7 +13,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp_server.auth import current_access_token, current_user_id
 from workspace.utils import MCP_CLIENT_HEADER
 from mcp_server.catalog import AUTH_ME_PATH, ToolSpec
-from mcp_server.redaction import omit_user_integer_ids, redact
+from mcp_server.redaction import project_me, redact
 
 logger = logging.getLogger("mcp_server")
 _PATH_PARAM = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
@@ -225,7 +225,7 @@ async def execute_tool(
             raise ToolError(safe_error(status_code, result.body))
         payload = redact(result.body)
         if spec.method == "GET" and spec.path == AUTH_ME_PATH:
-            payload = omit_user_integer_ids(payload)
+            payload = project_me(payload)
         rendered = json.dumps(payload, ensure_ascii=False)
     except ToolError:
         logger.info(

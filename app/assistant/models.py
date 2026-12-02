@@ -158,6 +158,11 @@ class Workbot(CommonModel):
     enabled = models.BooleanField(default=True, help_text="활성")
     database_slug = models.SlugField(max_length=50, help_text="대상 영역")
     estimated_minutes = models.PositiveIntegerField(default=0, help_text="1회 예상 분")
+    write_source = models.CharField(
+        max_length=10,
+        default="user",
+        help_text="예약 실행이 레코드를 쓸 때의 출처(user, mcp). MCP로 만들거나 고친 봇은 mcp로 써서 멤버 규칙을 따릅니다.",
+    )
     next_run_at = models.DateTimeField(null=True, blank=True, help_text="다음 실행")
     last_run_at = models.DateTimeField(null=True, blank=True, help_text="마지막 실행")
 

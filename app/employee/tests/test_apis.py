@@ -14,13 +14,19 @@ from user.utils import get_access_token
 from workspace.models import Database, Property, Record, RecordActivity, Workspace, WorkspaceMember
 from workspace.pages import seed_koc_pages
 from workspace.seed import seed_koc_workspace
-from workspace.utils import create_record, duplicate_record, export_values, update_record
+from workspace.utils import (
+    create_record,
+    delete_record,
+    duplicate_record,
+    export_values,
+    update_record,
+)
 
 User = get_user_model()
 SOURCE = RecordActivity.Source.USER
 
 
-class EmploymentTests(TestCase):
+class EmployeesFixture(TestCase):
     def setUp(self):
         self.client = TestAsyncClient(router)
         self.owner = self._user("owner@example.com", "대표")
@@ -82,6 +88,8 @@ class EmploymentTests(TestCase):
         token, _expires = get_access_token({"user_id": user.id, "env": settings.DJANGO_ENV_NAME})
         return {"Authorization": f"Bearer {token}"}
 
+
+class EmploymentTests(EmployeesFixture):
     # 표에서 바꾸기
 
     def test_status_options_are_added_to_an_existing_database(self):
@@ -114,7 +122,7 @@ class EmploymentTests(TestCase):
         self.assertIsNotNone(authenticate(email="worker@example.com", password="password1234!"))
 
     def test_leave_keeps_login_and_clock_in_lookup(self):
-        self._set(self.member, self.row, employment_status="휴직")
+        self._set(self.admin, self.row, employment_status="휴직")
 
         self.worker.refresh_from_db()
         self.assertTrue(self.worker.is_active)
@@ -264,3 +272,111 @@ class EmploymentSeedTests(TestCase):
         prop = Property.objects.get(database__slug="employees", slug="employment_status")
         names = [option["name"] for option in prop.config["options"]]
         self.assertEqual(names, ["재직", "휴직", "퇴사"])
+
+
+class EmployeeRecordGuardTests(EmployeesFixture):
+    """다른 임직원의 명부 정보는 관리자 화면에서만 바꿀 수 있습니다."""
+
+    def setUp(self):
+        super().setUp()
+        Property.objects.create(
+            database=self.employees, name="연락처", slug="phone", type=Property.Type.PHONE
+        )
+        Property.objects.create(
+            database=self.employees, name="부서", slug="department", type=Property.Type.TEXT
+        )
+        self.member_row = self._person("이멤버", "member@example.com")
+
+    def _status(self, call) -> int:
+        with self.assertRaises(HttpError) as caught:
+            call()
+        return caught.exception.status_code
+
+    def test_member_cannot_touch_another_employee(self):
+        self.assertEqual(self._status(lambda: self._set(self.member, self.row, phone="010-0000-0000")), 403)
+        self.assertEqual(
+            self._status(lambda: update_record(self.member, self.row.id, {"title": "이멤버"}, SOURCE)),
+            403,
+        )
+        self.assertEqual(self._status(lambda: delete_record(self.member, self.row.id)), 403)
+
+    def test_member_edits_only_own_contact_fields(self):
+        self._set(self.member, self.member_row, phone="010-1111-2222")
+        self.assertEqual(export_values(self.member_row)["phone"], "010-1111-2222")
+        # 바뀌지 않은 값을 함께 보내도 됩니다.
+        self._set(self.member, self.member_row, phone="010-3333-4444", email="member@example.com")
+        self.assertEqual(
+            self._status(lambda: self._set(self.member, self.member_row, email="worker@example.com")),
+            403,
+        )
+        self.assertEqual(
+            self._status(lambda: self._set(self.member, self.member_row, department="경영")),
+            403,
+        )
+
+    def test_member_cannot_create_or_duplicate_employees(self):
+        self.assertEqual(
+            self._status(
+                lambda: create_record(self.member, self.employees.id, {"title": "새사람"}, SOURCE)
+            ),
+            403,
+        )
+        self.assertEqual(
+            self._status(lambda: duplicate_record(self.member, self.member_row.id, SOURCE)),
+            403,
+        )
+
+    def test_admin_through_mcp_follows_member_rules(self):
+        mcp = RecordActivity.Source.MCP
+        self.assertEqual(
+            self._status(lambda: update_record(self.admin, self.row.id, {"values": {"phone": "1"}}, mcp)),
+            403,
+        )
+        self._set(self.admin, self.row, phone="010-9999-0000", department="개발")
+        self.assertEqual(export_values(self.row)["department"], "개발")
+
+    def test_renaming_does_not_claim_a_linked_employee(self):
+        self.member.name = "김근무"
+        self.member.email = "member-personal@example.com"
+        self.member.save(update_fields=["name", "email"])
+        # 김근무 행은 worker 계정 이메일이 적혀 있어 이름으로 가져갈 수 없습니다.
+        with self.assertRaises(HttpError):
+            _self_employee_id(self.member, self.workspace.id)
+
+    def test_namesake_member_makes_name_match_ambiguous(self):
+        unlinked = self._person("박동명", "office@koc.kr")
+        self.member.name = "박동명"
+        self.member.save(update_fields=["name"])
+        self.member.email = "nobody@example.com"
+        self.member.save(update_fields=["email"])
+        self.assertEqual(_self_employee_id(self.member, self.workspace.id), unlinked.id)
+        self._user("other@example.com", "박동명", WorkspaceMember.Role.MEMBER)
+        with self.assertRaises(HttpError) as caught:
+            _self_employee_id(self.member, self.workspace.id)
+        self.assertEqual(caught.exception.message, "임직원 기록이 여러 건입니다.")
+
+    def test_member_cannot_edit_someone_elses_request_body(self):
+        from employee.guard import guard_record_body
+
+        leave = Database.objects.create(workspace=self.workspace, name="휴가", slug="leave")
+        Property.objects.create(database=leave, name="휴가신청명", slug="title", type=Property.Type.TITLE)
+        Property.objects.create(
+            database=leave,
+            name="임직원",
+            slug="employee",
+            type=Property.Type.RELATION,
+            config={"database_id": self.employees.id},
+        )
+        theirs = Record.objects.create(database=leave, title="김근무 연차")
+        from workspace.utils import apply_values
+
+        apply_values(theirs, {"employee": [self.row.id]})
+        mine = Record.objects.create(database=leave, title="이멤버 연차")
+        apply_values(mine, {"employee": [self.member_row.id]})
+
+        guard_record_body(self.member, mine, SOURCE)
+        self.assertEqual(self._status(lambda: guard_record_body(self.member, theirs, SOURCE)), 403)
+        self.assertEqual(
+            self._status(lambda: guard_record_body(self.admin, theirs, RecordActivity.Source.MCP)), 403
+        )
+        guard_record_body(self.admin, theirs, SOURCE)

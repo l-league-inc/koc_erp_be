@@ -216,7 +216,9 @@ def _replace_page_blocks(page: Page, blocks: list[dict], actor_id: int | None) -
 @transaction.atomic
 def restore_record_revision(user, record_id: int, revision_id: int, source: str) -> dict[str, Any]:
     from workspace.events import publish_workspace_event
+    from attendance.guard import guard_attendance_write
     from employee.employment import apply_employment_change, check_employment_write
+    from employee.guard import guard_employee_write, guard_record_body
     from approval.guard import guard_approval_write
     from leave.guard import guard_leave_write
     from workspace.utils import (
@@ -225,6 +227,7 @@ def restore_record_revision(user, record_id: int, revision_id: int, source: str)
         log_activity,
         replace_blocks,
         serialize_record,
+        title_property,
     )
 
     record, revision = _record_revision(user, record_id, revision_id)
@@ -236,12 +239,21 @@ def restore_record_revision(user, record_id: int, revision_id: int, source: str)
     title = str(body.get("title") or "").strip()
     if not title:
         raise HttpError(400, "제목은 비울 수 없습니다.")
-    record.title = title
-    record.icon = str(body.get("icon") or "")
     values = dict(body.get("values") or {})
     for prop in record.database.properties.all():
         if prop.slug not in values and prop.type != Property.Type.TITLE:
             values[prop.slug] = None
+    guard_record_body(user, record, source)
+    guard_employee_write(
+        user,
+        record.database,
+        {**values, title_property(record.database).slug: title},
+        record,
+        source=source,
+    )
+    guard_attendance_write(user, record.database, values, record, source=source)
+    record.title = title
+    record.icon = str(body.get("icon") or "")
     guard_leave_write(user, record.database, values, record, source=source)
     guard_approval_write(user, record.database, values, record, source=source)
     employment = check_employment_write(user, record.database, values, record)

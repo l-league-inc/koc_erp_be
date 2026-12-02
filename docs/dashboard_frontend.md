@@ -26,7 +26,7 @@ audience: frontend
 
    | key | 이동 |
    |-----|------|
-   | `forms` | 휴가(`leave`)·지출 신청서(`expense_request`)에서 `approval_status = 대기`인 행 |
+   | `forms` | 휴가(`leave`)·지출 신청서(`expense_request`)·출장(`trip`)에서 `approval_status = 대기`인 행 |
    | `workbot_runs` | 워크봇 실행 목록의 확인 대기(`waiting`) 실행 |
    | `after_service` | A/S(`after_service`)에서 `handler`가 비어 있고 `status`가 종결·완료가 아닌 행 |
    | `purchase_requests` | 구매 요청(`purchase_request`)에서 `approval_status = 대기`인 행 |
@@ -63,7 +63,7 @@ GET /api/v1/dashboard/summary?workspace_id=1
   "pending": {
     "total": 6,
     "items": [
-      {"key": "forms", "label": "양식 제출 확인", "description": "휴가, 지출 신청서가 확인을 기다립니다.", "count": 3, "breakdown": {"leave": 2, "expense": 1}},
+      {"key": "forms", "label": "양식 제출 확인", "description": "휴가, 지출 신청서, 출장 신청이 확인을 기다립니다.", "count": 3, "breakdown": {"leave": 2, "expense": 1, "trip": 0}},
       {"key": "workbot_runs", "label": "워크봇 실행 확정", "description": "확정해야 반영되는 실행 결과입니다.", "count": 1, "breakdown": null},
       {"key": "after_service", "label": "미처리 A/S 접수", "description": "담당자가 정해지지 않은 접수입니다.", "count": 1, "breakdown": null},
       {"key": "purchase_requests", "label": "구매 요청 승인", "description": "승인 후 발주를 진행할 수 있습니다.", "count": 1, "breakdown": null}
@@ -89,7 +89,7 @@ GET /api/v1/dashboard/summary?workspace_id=1
 
 | key | 세는 것 | 멤버 |
 |-----|---------|------|
-| `forms` | 휴가 + 지출 신청서 중 `대기`. `breakdown.leave`, `breakdown.expense`로 나눠 줍니다 | 0 |
+| `forms` | 휴가 + 지출 신청서 + 출장 신청 중 `대기`. `breakdown.leave`, `breakdown.expense`, `breakdown.trip`으로 나눠 줍니다 | 0 |
 | `workbot_runs` | 이 워크스페이스 워크봇의 확인 대기 실행 | 내가 만든 워크봇 것만 |
 | `after_service` | 처리담당(`handler`)이 없고 처리상태가 종결·완료가 아닌 A/S | 관리자와 같음 |
 | `purchase_requests` | 구매 요청 중 `대기` | 0 |

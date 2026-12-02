@@ -106,6 +106,35 @@ def _get_bot(user, workbot_id: int) -> Workbot:
     return bot
 
 
+def _write_source(source: str) -> str:
+    if source == RecordActivity.Source.MCP:
+        return RecordActivity.Source.MCP
+    return RecordActivity.Source.USER
+
+
+def _get_managed_bot(user, workbot_id: int) -> Workbot:
+    """봇 소유자이거나 그 워크스페이스 소유자·관리자일 때만 돌려줍니다.
+
+    예약 실행은 소유자 권한으로 돌기 때문에, 다른 멤버가 남의 봇을 고치거나 실행하면
+    소유자 권한을 빌리게 됩니다. 그래서 조회 말고는 모두 이 확인을 거칩니다.
+    """
+    bot = _get_bot(user, workbot_id)
+    _require_bot_manager(user, bot)
+    return bot
+
+
+def _require_bot_manager(user, bot: Workbot) -> None:
+    if bot.owner_id == user.id:
+        return
+    role = (
+        WorkspaceMember.objects.filter(user=user, workspace_id=bot.workspace_id)
+        .values_list("role", flat=True)
+        .first()
+    )
+    if role not in {WorkspaceMember.Role.OWNER, WorkspaceMember.Role.ADMIN}:
+        raise HttpError(403, "워크봇은 만든 사람이나 관리자만 바꾸거나 실행할 수 있습니다.")
+
+
 def serialize_workbot(bot: Workbot) -> dict[str, Any]:
     return {
         "id": bot.id,
@@ -145,7 +174,9 @@ def _schedule_fields(bot: Workbot, now) -> None:
         bot.next_run_at = None
 
 
-def create_workbot(user, data: dict[str, Any]) -> dict[str, Any]:
+def create_workbot(
+    user, data: dict[str, Any], source: str = RecordActivity.Source.USER
+) -> dict[str, Any]:
     get_membership(user, data["workspace_id"])
     name = str(data.get("name") or "").strip()
     if not name:
@@ -172,6 +203,7 @@ def create_workbot(user, data: dict[str, Any]) -> dict[str, Any]:
         enabled=enabled,
         database_slug=slug,
         estimated_minutes=minutes,
+        write_source=_write_source(source),
     )
     _schedule_fields(bot, timezone.now())
     bot.save()
@@ -183,9 +215,17 @@ def list_workbots(user) -> list[dict[str, Any]]:
     return [serialize_workbot(bot) for bot in bots]
 
 
-def update_workbot(user, workbot_id: int, data: dict[str, Any]) -> dict[str, Any]:
-    bot = _get_bot(user, workbot_id)
+def update_workbot(
+    user, workbot_id: int, data: dict[str, Any], source: str = RecordActivity.Source.USER
+) -> dict[str, Any]:
+    bot = _get_managed_bot(user, workbot_id)
     schedule_changed = False
+    # MCP로 손댄 봇은 예약 실행도 MCP 출처(멤버 규칙)로 씁니다.
+    # 앱 화면에서 실행 명세를 다시 저장해야 사용자 출처로 돌아옵니다.
+    if source == RecordActivity.Source.MCP:
+        bot.write_source = RecordActivity.Source.MCP
+    elif data.get("spec") is not None or data.get("database_slug") is not None:
+        bot.write_source = _write_source(source)
     if data.get("name") is not None:
         name = str(data["name"]).strip()
         if not name:
@@ -222,7 +262,7 @@ def update_workbot(user, workbot_id: int, data: dict[str, Any]) -> dict[str, Any
 
 
 def delete_workbot(user, workbot_id: int) -> None:
-    bot = _get_bot(user, workbot_id)
+    bot = _get_managed_bot(user, workbot_id)
     bot.delete()
 
 
@@ -336,7 +376,7 @@ def _notify(bot: Workbot, run: WorkbotRun, user_ids: list[int], message: str) ->
         )
 
 
-def _interpret(bot: Workbot, actor) -> dict[str, Any]:
+def _interpret(bot: Workbot, actor, source: str = RecordActivity.Source.USER) -> dict[str, Any]:
     spec = validate_spec(bot.spec)
     database = _database(actor, bot.workspace_id, bot.database_slug)
     if spec["action"] == "agent":
@@ -411,7 +451,7 @@ def _interpret(bot: Workbot, actor) -> dict[str, Any]:
             "values": spec["record"].get("values") or {},
             "blocks": spec["record"].get("blocks") or [],
         },
-        RecordActivity.Source.USER,
+        source,
     )
     return {
         "status": WorkbotRun.Status.SUCCESS,
@@ -469,13 +509,19 @@ def _record_failure(bot: Workbot, reason: str, *, notify_owner: bool) -> Workbot
     return run
 
 
-def run_workbot(bot: Workbot, actor, *, notify_failure: bool = False) -> WorkbotRun:
+def run_workbot(
+    bot: Workbot,
+    actor,
+    *,
+    notify_failure: bool = False,
+    source: str = RecordActivity.Source.USER,
+) -> WorkbotRun:
     now = timezone.now()
     try:
         # 모델 호출이 길 수 있어 실행 전체를 하나의 트랜잭션으로 잡지 않고,
         # 레코드 반영과 이력 기록만 함께 묶는다.
         with transaction.atomic():
-            outcome = _interpret(bot, actor)
+            outcome = _interpret(bot, actor, source)
             run = WorkbotRun.objects.create(
                 workbot=bot,
                 status=outcome["status"],
@@ -497,9 +543,11 @@ def run_workbot(bot: Workbot, actor, *, notify_failure: bool = False) -> Workbot
     return run
 
 
-def run_workbot_by_id(user, workbot_id: int) -> dict[str, Any]:
-    bot = _get_bot(user, workbot_id)
-    return serialize_run(run_workbot(bot, user))
+def run_workbot_by_id(
+    user, workbot_id: int, source: str = RecordActivity.Source.USER
+) -> dict[str, Any]:
+    bot = _get_managed_bot(user, workbot_id)
+    return serialize_run(run_workbot(bot, user, source=source))
 
 
 def claim_due_workbots(now) -> list[Workbot]:
@@ -540,12 +588,12 @@ def run_due_workbots() -> int:
     bots = claim_due_workbots(timezone.now())
     for bot in bots:
         logger.info("workbot run id=%s name=%s", bot.id, bot.name)
-        run_workbot(bot, bot.owner, notify_failure=True)
+        run_workbot(bot, bot.owner, notify_failure=True, source=_write_source(bot.write_source))
     return len(bots)
 
 
 @transaction.atomic
-def confirm_run(user, run_id: int) -> dict[str, Any]:
+def confirm_run(user, run_id: int, source: str = RecordActivity.Source.USER) -> dict[str, Any]:
     run = (
         WorkbotRun.objects.select_related("workbot")
         .filter(id=run_id, workbot__workspace_id__in=_workspace_ids(user))
@@ -555,6 +603,7 @@ def confirm_run(user, run_id: int) -> dict[str, Any]:
         if WorkbotRun.objects.filter(id=run_id).exists():
             raise HttpError(403, "워크스페이스에 접근할 수 없습니다.")
         raise HttpError(404, "실행을 찾을 수 없습니다.")
+    _require_bot_manager(user, run.workbot)
     if run.status != WorkbotRun.Status.WAITING:
         raise HttpError(400, "확인 대기 중인 실행만 확정할 수 있습니다.")
     payload = run.payload or {}
@@ -575,7 +624,7 @@ def confirm_run(user, run_id: int) -> dict[str, Any]:
                 "values": record.get("values") or {},
                 "blocks": record.get("blocks") or [],
             },
-            RecordActivity.Source.USER,
+            source,
         )
         run.record_ids = [saved["id"]]
         run.summary = f"{saved['title']}을 만들었습니다."

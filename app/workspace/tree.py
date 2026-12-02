@@ -380,9 +380,13 @@ def trash_pages(workspace_id: int) -> list[dict[str, Any]]:
 
 @transaction.atomic
 def duplicate_page(user, page_id: int) -> dict[str, Any]:
+    from workspace.access import require_content_write
+
     page = get_page(user, page_id)
     if page.kind != Page.Kind.DOCUMENT:
         raise HttpError(400, "문서 페이지만 복제할 수 있습니다.")
+    # 관리자 전용 문서를 멤버가 복제해 잠금이 풀린 사본을 만들지 못하게 합니다.
+    require_content_write(user, page=page)
     name = f"{page.name} 복사"[:100]
     copied = Page.objects.create(
         workspace_id=page.workspace_id,
@@ -391,6 +395,7 @@ def duplicate_page(user, page_id: int) -> dict[str, Any]:
         name=name,
         icon=page.icon,
         position=page.position + 1,
+        access=page.access,
     )
     _copy_page_blocks(page, copied)
     publish_workspace_event(page.workspace_id, "page", "created", copied.id, user.id)

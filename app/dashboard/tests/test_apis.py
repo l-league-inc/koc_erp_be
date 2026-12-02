@@ -186,7 +186,7 @@ class SummaryTests(DashboardTestCase):
         )
         self.assertEqual(counts["forms"]["count"], old["forms"] + 2)
         self.assertEqual(counts["forms"]["breakdown"]["expense"], 1)
-        self.assertEqual(counts["forms"]["description"], "휴가, 지출 신청서가 확인을 기다립니다.")
+        self.assertEqual(counts["forms"]["description"], "휴가, 지출 신청서, 출장 신청이 확인을 기다립니다.")
         self.assertEqual(counts["workbot_runs"]["count"], 2)
         self.assertEqual(counts["after_service"]["count"], old["after_service"] + 1)
         self.assertEqual(counts["purchase_requests"]["count"], 1)

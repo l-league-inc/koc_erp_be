@@ -4,7 +4,7 @@ title: Claude Code 플러그인
 
 # Claude Code 플러그인
 
-Claude Code에서 KOC ERP MCP(`/mcp`)를 쓰는 사내 플러그인입니다. 도구 목록과 제한은 ChatGPT 커넥터와 같습니다. [workspace.md](workspace.md)의 MCP 절을 보세요.
+Claude Code에서 KOC ERP MCP(`/mcp`)를 쓰는 사내 플러그인입니다(현재 0.2.0). 도구 목록, 권한 원칙, 제한은 ChatGPT 커넥터와 같습니다. [workspace.md](workspace.md)의 MCP 절을 보세요.
 
 | 항목 | 값 |
 |------|----|
@@ -24,13 +24,25 @@ Claude Code에서 KOC ERP MCP(`/mcp`)를 쓰는 사내 플러그인입니다. �
 
 설치 후 `/mcp`에서 `koc-erp`를 골라 인증합니다. 브라우저에 KOC ERP 로그인 화면이 열리고, 이메일·카카오·애플로 로그인하면 Claude Code로 돌아옵니다. 셸에서는 `claude mcp login koc-erp`도 됩니다.
 
-도구 이름은 `mcp__plugin_koc-erp_koc-erp__<도구>` 형태입니다.
+도구 이름은 `mcp__plugin_koc-erp_koc-erp__<도구>` 형태입니다. `<도구>`는 `attendance_clock_in`, `leave_request`, `approval_decide`처럼 업무 이름입니다. 0.1.0의 `get_api_v1_...` 자동 이름은 0.2.0에서 모두 바뀌었습니다. 권한 규칙에 도구 이름을 적어 두었다면 새 이름으로 고칩니다.
+
+## 스킬
+
+플러그인 `skills/`에 업무 절차가 있습니다. Claude가 요청에 맞는 스킬을 골라 읽습니다.
+
+| 스킬 | 하는 일 |
+|------|---------|
+| `attendance` | 출근 등록, 퇴근 등록, 오늘 상태, 야근 신청 |
+| `leave` | 연차 잔여, 휴가·출장·지출·구매 신청 |
+| `approval` | 관리자 결재 대기 확인, 승인·반려(대상과 결과를 확인받은 뒤 한 건씩) |
+| `workspace-records` | 레코드 조회·생성·수정, 댓글, 문서 페이지, 대시보드 |
+| `documents-mail` | 회사 문서 검색·읽기, 메일 조회·발송, 견적서 작성·발송 |
 
 ## Claude Desktop · claude.ai
 
 같은 플러그인을 zip으로 올립니다. 유료 요금제(Pro, Max, Team, Enterprise)만 됩니다.
 
-1. `clients/claude-plugin/koc-erp/` 내용을 zip으로 묶습니다. zip 최상위에 `.claude-plugin/plugin.json`과 `.mcp.json`이 있어야 합니다. 결과물은 `clients/claude-plugin/dist/`(git 제외)에 둡니다.
+1. `clients/claude-plugin/koc-erp/` 내용을 zip으로 묶습니다. zip 최상위에 `.claude-plugin/plugin.json`, `.mcp.json`, `skills/`가 있어야 합니다. 결과물은 `clients/claude-plugin/dist/koc-erp-<버전>.zip`(git 제외)에 둡니다.
 2. Claude Desktop 왼쪽 **Customize → Plugins → Add → Upload plugin**에서 zip을 고릅니다.
 3. 플러그인 화면의 **Connectors**에서 `koc-erp`를 **Connect**하고 KOC ERP 계정으로 로그인합니다.
 
@@ -56,3 +68,4 @@ Desktop은 Anthropic 클라우드(`160.79.104.0/21`)에서 서버로 접속하�
 
 - 견적서 `docx_base64`·`pdf_base64`는 응답이 큽니다. 클라이언트가 도구 결과 길이를 자르면 파일이 깨질 수 있습니다.
 - 여러 Claude Code 세션이 동시에 refresh하면 한쪽이 `invalid_grant`를 받을 수 있습니다. 그때는 `/mcp`에서 다시 로그인합니다.
+- `approval_decide`는 destructive, `mail_send`·`estimate_send`는 open world·destructive로 표시되고, 설명에도 사용자 확인을 받으라고 적혀 있습니다. Claude Code 권한 설정에서 이 세 도구는 항상 허용(allow)에 넣지 않는 것을 권합니다.

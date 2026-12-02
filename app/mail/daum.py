@@ -264,10 +264,12 @@ def inbox_since(
     *,
     after_uid: int | None,
     limit: int = 20,
+    backfill: bool = False,
 ) -> dict[str, Any]:
     """받은편지함에서 after_uid보다 큰 메일을 오래된 순으로 가져옵니다.
 
-    after_uid가 None이면 알림 없이 현재 마지막 UID만 돌려줍니다.
+    after_uid가 None이면 현재 마지막 UID를 돌려줍니다. backfill이면 최근 limit통의
+    머리글도 함께 돌려줍니다. 호출하는 쪽은 이 메일을 알림 없이 보관만 합니다.
     """
     limit = max(1, min(int(limit or 20), 20))
     client = _imap_login(username, password, server)
@@ -282,7 +284,8 @@ def inbox_since(
                 raise HttpError(502, "메일 목록을 가져오지 못했습니다.")
             uids = _uid_tokens(data)
             highest = int(uids[-1]) if uids else 0
-            return {"uidvalidity": validity, "highest": highest, "messages": []}
+            recent = _summaries(client, uids[-limit:], "INBOX") if backfill and uids else []
+            return {"uidvalidity": validity, "highest": highest, "messages": recent}
         start = int(after_uid) + 1
         status, data = client.uid("search", None, f"UID {start}:*")
         if status != "OK":

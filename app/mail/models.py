@@ -62,3 +62,65 @@ class UserMailAccount(CommonModel):
 
     def __str__(self) -> str:
         return f"{self.user_id}:{self.provider}:{self.username}"
+
+
+class MailMessage(CommonModel):
+    """감시 스레드가 받은편지함에서 가져온 메일 머리글입니다. 본문은 앞부분만 둡니다."""
+
+    class Importance(models.TextChoices):
+        URGENT = ("urgent", "긴급")
+        NORMAL = ("normal", "보통")
+        LOW = ("low", "낮음")
+
+    account = models.ForeignKey(
+        UserMailAccount,
+        on_delete=models.CASCADE,
+        related_name="messages",
+        help_text="메일 계정",
+    )
+    folder = models.CharField(max_length=100, default="INBOX", help_text="메일함 폴더")
+    uidvalidity = models.PositiveBigIntegerField(default=0, help_text="받은편지함 UIDVALIDITY")
+    uid = models.CharField(max_length=40, help_text="IMAP UID")
+    subject = models.CharField(max_length=500, blank=True, default="", help_text="제목")
+    sender = models.CharField(max_length=500, blank=True, default="", help_text="보낸 사람")
+    sent_at = models.DateTimeField(null=True, blank=True, help_text="보낸 시각")
+    snippet = models.TextField(blank=True, default="", help_text="본문 앞부분")
+    importance = models.CharField(
+        max_length=10,
+        choices=Importance.choices,
+        default=Importance.NORMAL,
+        help_text="업무 중요도",
+    )
+
+    class Meta:
+        ordering = ["-sent_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["account", "folder", "uidvalidity", "uid"],
+                name="unique_mail_message_uid",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["importance", "sent_at"], name="mail_message_importance_idx"),
+            models.Index(fields=["account", "sent_at"], name="mail_message_account_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.account_id}:{self.folder}:{self.uid}"
+
+
+class MailDigest(CommonModel):
+    """워크스페이스 멤버 메일을 언어 모델로 요약해 둔 결과입니다. 워크스페이스마다 한 줄입니다."""
+
+    workspace = models.OneToOneField(
+        "workspace.Workspace",
+        on_delete=models.CASCADE,
+        related_name="mail_digest",
+        help_text="워크스페이스",
+    )
+    summary = models.JSONField(default=dict, help_text='{"overall": str, "members": [{"user_id", "summary"}]}')
+    last_message_id = models.PositiveBigIntegerField(default=0, help_text="요약에 쓴 가장 최근 메일 id")
+    model = models.CharField(max_length=100, blank=True, default="", help_text="요약에 쓴 언어 모델")
+
+    def __str__(self) -> str:
+        return f"{self.workspace_id}:{self.last_message_id}"

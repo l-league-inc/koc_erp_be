@@ -1,0 +1,235 @@
+"""지출 신청서·구매 요청 레코드 저장 규칙입니다.
+
+표 편집, 에이전트, MCP 모두 같은 레코드 저장 경로를 타므로 여기서 한 번에 막습니다.
+
+- 멤버(또는 사람이 아닌 경로): 본인 신청만 쓸 수 있습니다. 승인상태는 늘 대기가 되고,
+  승인자는 바꿀 수 없으며, 승인된 신청은 고치거나 지울 수 없습니다.
+- 관리자·소유자(사용자 화면): 승인·반려를 포함해 무엇이든 고칠 수 있습니다.
+"""
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from ninja.errors import HttpError
+
+from attendance.guard import _employee_ids, _is_manager, _self_employee_id
+from leave.balance import APPROVED, REJECTED, WAITING, ensure_property
+from leave.guard import STATUS_OPTIONS, _add_options, _option, _safe_ids, _self_id
+from workspace.models import Database, Property, PropertyValue, Record, RecordActivity, WorkspaceMember
+
+EXPENSE_SLUG = "expense_request"
+PURCHASE_SLUG = "purchase_request"
+APPROVAL_LABELS: dict[str, str] = {
+    EXPENSE_SLUG: "지출 신청",
+    PURCHASE_SLUG: "구매 요청",
+}
+APPROVAL_SLUGS = frozenset(APPROVAL_LABELS)
+_GUARDED_SLUGS = ("employee", "approval_status", "approver")
+
+
+@dataclass
+class ApprovalState:
+    employee_ids: list[int] = field(default_factory=list)
+    status: str = ""
+    approver_ids: list[int] = field(default_factory=list)
+
+    def is_empty(self) -> bool:
+        return not self.employee_ids and not self.status and not self.approver_ids
+
+
+def ensure_approval_properties(database: Database) -> None:
+    """승인상태 선택지(대기/승인/반려)가 없으면 붙입니다."""
+    if database.slug not in APPROVAL_SLUGS:
+        return
+    status = ensure_property(
+        database,
+        "approval_status",
+        "승인상태",
+        Property.Type.STATUS,
+        {"options": [dict(option) for option in STATUS_OPTIONS]},
+    )
+    _add_options(status, STATUS_OPTIONS)
+
+
+def guard_approval_write(
+    user,
+    database: Database,
+    values: dict[str, Any] | None,
+    record: Record | None = None,
+    *,
+    source: str = "",
+) -> None:
+    """신청 레코드에 들어갈 신청자·승인상태·승인자를 확인하고 맞춥니다."""
+    if database.slug not in APPROVAL_SLUGS or values is None:
+        return
+    ensure_approval_properties(database)
+    stored = _stored_state(record)
+    incoming = _incoming_state(database, stored, values)
+    workspace_id = database.workspace_id
+    manager = _is_manager(user, workspace_id) and source == RecordActivity.Source.USER
+    if manager:
+        _manager_write(user, database, record, values, stored, incoming)
+    else:
+        _member_write(user, database, record, values, stored, incoming)
+
+
+def reject_member_approval_delete(user, record: Record) -> None:
+    if record.database.slug not in APPROVAL_SLUGS:
+        return
+    workspace_id = record.database.workspace_id
+    if _is_manager(user, workspace_id):
+        return
+    stored = _stored_state(record)
+    label = APPROVAL_LABELS[record.database.slug]
+    if stored.status == APPROVED:
+        raise HttpError(403, f"승인된 {label}은 삭제할 수 없습니다. 관리자에게 요청하세요.")
+    if stored.employee_ids and _self_id(user, workspace_id) not in stored.employee_ids:
+        raise HttpError(403, f"본인 {label}만 삭제할 수 있습니다.")
+
+
+def reset_approval_copy(database: Database, values: dict[str, Any]) -> None:
+    """신청을 복제하면 승인 상태와 승인자는 가져오지 않고 새 신청으로 둡니다."""
+    if database.slug not in APPROVAL_SLUGS:
+        return
+    for slug in ("approval_status", "approver"):
+        if slug in values:
+            values[slug] = None
+
+
+def _member_write(
+    user,
+    database: Database,
+    record: Record | None,
+    values: dict[str, Any],
+    stored: ApprovalState,
+    incoming: ApprovalState,
+) -> None:
+    label = APPROVAL_LABELS[database.slug]
+    workspace_id = database.workspace_id
+    if stored.status == APPROVED:
+        raise HttpError(403, f"승인된 {label}은 수정할 수 없습니다.")
+    self_id = _self_employee_id(user, workspace_id)
+    if stored.employee_ids and self_id not in stored.employee_ids:
+        raise HttpError(403, f"본인 {label}만 수정할 수 있습니다.")
+    if "employee" in values and incoming.employee_ids != [self_id]:
+        raise HttpError(403, f"본인 {label}만 신청할 수 있습니다.")
+    if incoming.status not in {"", WAITING} and incoming.status != stored.status:
+        raise HttpError(403, f"{label} 승인 상태는 관리자만 바꿀 수 있습니다.")
+    if incoming.approver_ids != stored.approver_ids:
+        raise HttpError(403, "승인자는 관리자만 지정할 수 있습니다.")
+    if not stored.employee_ids and _has_property(database, "employee"):
+        values["employee"] = [self_id]
+    values["approval_status"] = WAITING
+    if stored.status != WAITING and record is not None:
+        _notify_managers(user, workspace_id, record, label)
+
+
+def _manager_write(
+    user,
+    database: Database,
+    record: Record | None,
+    values: dict[str, Any],
+    stored: ApprovalState,
+    incoming: ApprovalState,
+) -> None:
+    workspace_id = database.workspace_id
+    if not incoming.status:
+        values["approval_status"] = WAITING
+        incoming.status = WAITING
+    if incoming.status == APPROVED and stored.status != APPROVED:
+        if "approver" not in values and not incoming.approver_ids:
+            approver = _self_id(user, workspace_id)
+            if approver is not None and _has_property(database, "approver"):
+                values["approver"] = [approver]
+    decided = incoming.status in {APPROVED, REJECTED} and incoming.status != stored.status
+    if decided and record is not None:
+        _notify_requester(user, workspace_id, record, incoming, APPROVAL_LABELS[database.slug])
+
+
+def _has_property(database: Database, slug: str) -> bool:
+    return database.properties.filter(slug=slug).exists()
+
+
+def _stored_state(record: Record | None) -> ApprovalState:
+    state = ApprovalState()
+    if record is None or record.pk is None:
+        return state
+    rows = PropertyValue.objects.filter(
+        record=record,
+        property__slug__in=_GUARDED_SLUGS,
+    ).values_list("property__slug", "text_value", "json_value")
+    for slug, text, json_value in rows:
+        if slug == "employee":
+            state.employee_ids = _safe_ids(json_value)
+        elif slug == "approver":
+            state.approver_ids = _safe_ids(json_value)
+        elif slug == "approval_status":
+            state.status = str(text or "").strip()
+    return state
+
+
+def _incoming_state(database: Database, stored: ApprovalState, values: dict[str, Any]) -> ApprovalState:
+    props = {prop.slug: prop for prop in database.properties.all()}
+    state = ApprovalState(
+        employee_ids=list(stored.employee_ids),
+        status=stored.status,
+        approver_ids=list(stored.approver_ids),
+    )
+    if "employee" in values:
+        state.employee_ids = _employee_ids(values["employee"])
+    if "approver" in values:
+        state.approver_ids = _employee_ids(values["approver"])
+    if "approval_status" in values:
+        state.status = _option(props.get("approval_status"), values["approval_status"])
+    return state
+
+
+def _metadata(kind: str, workspace_id: int, record: Record) -> dict[str, Any]:
+    return {
+        "kind": kind,
+        "workspace_id": workspace_id,
+        "record_id": record.id,
+        "database_slug": record.database.slug,
+    }
+
+
+def _notify_managers(user, workspace_id: int, record: Record, label: str) -> None:
+    try:
+        from notification.utils import make_notification_sync
+    except Exception:
+        return
+    name = str(getattr(user, "name", "") or "").strip() or str(getattr(user, "email", "") or "멤버")
+    message = f"{name}님이 {label}을 올렸습니다. ({record.title})"
+    managers = WorkspaceMember.objects.filter(
+        workspace_id=workspace_id,
+        role__in=[WorkspaceMember.Role.OWNER, WorkspaceMember.Role.ADMIN],
+    ).select_related("user")
+    for membership in managers:
+        if membership.user_id == user.id:
+            continue
+        try:
+            make_notification_sync(membership.user, message, _metadata("approval", workspace_id, record))
+        except Exception:
+            continue
+
+
+def _notify_requester(user, workspace_id: int, record: Record, state: ApprovalState, label: str) -> None:
+    if len(state.employee_ids) != 1:
+        return
+    try:
+        from employee.employment import linked_user
+        from notification.utils import make_notification_sync
+    except Exception:
+        return
+    employee = Record.objects.filter(id=state.employee_ids[0]).first()
+    if employee is None:
+        return
+    target = linked_user(employee)
+    if target is None or target.id == user.id:
+        return
+    message = f"{label}이 {state.status}되었습니다. ({record.title})"
+    metadata = {**_metadata("approval_decision", workspace_id, record), "decision": state.status}
+    try:
+        make_notification_sync(target, message, metadata)
+    except Exception:
+        return

@@ -23,14 +23,14 @@ audience: frontend
 
 | section_slug | section | 데이터베이스 |
 |--------------|---------|----------------|
-| `hr` | 인사 / 근태 관리 | `employees` 임직원, `attendance` 근무 기록, `leave` 휴가, `trip` 출장 |
+| `hr` | 인사 / 근태 관리 | `employees` 임직원, `attendance` 근무 기록, `leave` 휴가, `trip` 출장, `expense_request` 지출 신청서 |
 | `daily` | 일일 업무 관리 | `tasks` 일일 업무 |
 | `gov` | 정부과제 및 거래처 | `projects` 정부과제, `expenses` 과제 지출, `clients` 거래처 |
-| `purchase` | 구매 / 발주 / 재고 | `inventory` 재고 |
+| `purchase` | 구매 / 발주 / 재고 | `inventory` 재고, `purchase_request` 구매 요청 |
 | `sales` | 영업 / 견적 / A/S | `quotes` 견적, `after_service` A/S |
 | `docs` | 문서 및 사내규정 | `company_docs` 회사 문서, `policies` 사내규정 |
 
-`section_slug`는 영문 소문자로 시작하고 숫자와 `_`만 씁니다. 구매 / 발주 / 재고의 데이터베이스는 재고입니다. 최근 발주는 `inventory.latest_order` 텍스트입니다.
+`section_slug`는 영문 소문자로 시작하고 숫자와 `_`만 씁니다. 구매 / 발주 / 재고에는 재고와 구매 요청이 있습니다. 최근 발주는 `inventory.latest_order` 텍스트입니다.
 
 ## 관계
 
@@ -41,6 +41,7 @@ audience: frontend
 | `attendance` | `employee`, `confirmed_by` | `employees` |
 | `leave` | `employee`, `approver` | `employees` |
 | `trip` | `applicant` | `employees` |
+| `expense_request` | `employee`, `approver` | `employees` |
 | `tasks` | `owner` | `employees` |
 | `tasks` | `client` | `clients` |
 | `tasks` | `project` | `projects` |
@@ -49,6 +50,9 @@ audience: frontend
 | `expenses` | `client` | `clients` |
 | `clients` | `owner` | `employees` |
 | `inventory` | `owner` | `employees` |
+| `purchase_request` | `employee`, `approver` | `employees` |
+| `purchase_request` | `item` | `inventory` |
+| `purchase_request` | `vendor` | `clients` |
 | `quotes` | `client` | `clients` |
 | `after_service` | `owner`, `handler` | `employees` |
 | `after_service` | `client` | `clients` |
@@ -179,6 +183,21 @@ CSV에 값이 없어 시드가 미리 넣는 옵션:
 
 `start_date`와 `end_date`를 같이 보내면 서버가 `period`로 합칩니다. 휴가 `leave`의 `start_date`, `end_date`는 별도 칸이라 그대로 둡니다.
 
+### 지출 신청서 `expense_request`
+
+| slug | 이름 | 타입 |
+|------|------|------|
+| `title` | 신청명 | `title` |
+| `employee` | 신청자 | `relation` → `employees` |
+| `amount` | 금액 | `number` |
+| `spent_on` | 지출일 | `date` |
+| `category` | 지출분류 | `select` (식대, 교통비, 소모품, 기타) |
+| `reason` | 사유 | `text` |
+| `approval_status` | 승인상태 | `status` (대기, 승인, 반려) |
+| `approver` | 승인자 | `relation` → `employees` |
+
+[승인 규칙](#신청서-승인-규칙)을 따릅니다.
+
 ### 일일 업무 `tasks`
 
 | slug | 이름 | 타입 |
@@ -274,6 +293,37 @@ CSV에 값이 없어 시드가 미리 넣는 옵션:
 | `quantity` | 현재고 | `number` |
 
 `quantity`는 0 이상만 저장됩니다. 출고 결과가 0 미만이면 400이고 본문은 `보유 재고를 초과하는 출고입니다. 현재고는 {수량}입니다.` 재고 값은 바뀌지 않습니다. 대화가 `요청을 마치지 못했습니다`로 끝나도 그 출고는 반영되지 않습니다. 확정한 품목을 착오나 다른 품목으로 정정하면, 새 품목 초안과 함께 방금 반영한 품목의 현재고를 확정 전 값으로 되돌리는 초안이 옵니다. 둘 다 확정해야 재고가 옮겨집니다.
+
+### 구매 요청 `purchase_request`
+
+| slug | 이름 | 타입 |
+|------|------|------|
+| `title` | 요청명 | `title` |
+| `employee` | 요청자 | `relation` → `employees` |
+| `item` | 품목 | `relation` → `inventory` |
+| `quantity` | 수량 | `number` |
+| `amount` | 예상금액 | `number` |
+| `vendor` | 거래처 | `relation` → `clients` |
+| `needed_on` | 필요일 | `date` |
+| `reason` | 사유 | `text` |
+| `approval_status` | 승인상태 | `status` (대기, 승인, 반려) |
+| `approver` | 승인자 | `relation` → `employees` |
+
+[승인 규칙](#신청서-승인-규칙)을 따릅니다. 승인된 요청을 보고 발주를 진행합니다. 발주 기록은 아직 `inventory.latest_order` 텍스트입니다.
+
+### 신청서 승인 규칙
+
+`expense_request`와 `purchase_request`는 서버가 같은 규칙을 강제합니다. 표 편집, 업무 대화, MCP 모두 같습니다.
+
+- 멤버가 행을 만들면 `employee`는 로그인한 사람의 임직원 행, `approval_status`는 `대기`가 됩니다. 다른 사람 이름으로 올리면 403입니다.
+- 멤버가 `approval_status`를 `승인`·`반려`로 바꾸거나 `approver`를 넣으면 403입니다.
+- 멤버는 본인 신청만 고치고 지울 수 있습니다. `승인`된 신청은 고치거나 지울 수 없습니다(403).
+- 반려된 신청을 멤버가 고치면 다시 `대기`가 됩니다.
+- 소유자·관리자는 표에서 `approval_status`를 `승인`·`반려`로 바꿉니다. 승인할 때 `approver`가 비어 있으면 승인한 사람의 임직원 행이 들어갑니다.
+- 멤버가 올리면 소유자·관리자에게 알림이 갑니다(`metadata.kind = "approval"`). 승인·반려되면 신청자에게 알림이 갑니다(`metadata.kind = "approval_decision"`, `decision`). 두 알림 모두 `workspace_id`, `record_id`, `database_slug`가 있습니다.
+- 행을 복제하면 `approval_status`와 `approver`는 비우고 새 신청(`대기`)으로 만듭니다.
+
+승인 대기 건수는 대시보드 `GET /api/v1/dashboard/summary`에 나옵니다. [dashboard_frontend.md](dashboard_frontend.md)를 보세요.
 
 ### 견적 `quotes`
 
@@ -386,7 +436,7 @@ CSV에 값이 없어 시드가 미리 넣는 옵션:
 
 ## 비범위
 
-- 발주 전용 데이터베이스. 최근 발주 문장은 `inventory.latest_order`입니다.
+- 발주 전용 데이터베이스. 구매 요청은 `purchase_request`이고, 최근 발주 문장은 `inventory.latest_order`입니다.
 - 통합관리대장 데이터베이스와 그 전용 스키마.
 - 임직원 칸에 `people`과 멤버 `user_id`를 넣는 일. 그 타입은 `seed_koc_workspace`의 `hr`, `daily`, `gov`, `purchase`, `sales`, `docs`에 있습니다.
 - 선택 옵션 id를 클라이언트에 하드코딩하는 일.

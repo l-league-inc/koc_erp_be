@@ -53,3 +53,4 @@ applyTo: "**"
 | [attendance_frontend.md](../docs/attendance_frontend.md) | 출근·퇴근 버튼, 오늘 상태, 야근 신청·관리자 승인 |
 | [employee_frontend.md](../docs/employee_frontend.md) | 임직원 재직·휴직·퇴사, 퇴사 시 로그인 차단, 퇴사·복직 API |
 | [leave_frontend.md](../docs/leave_frontend.md) | 연차 총·잔여 계산, 입사일·회계연도 기준, 휴가 신청·승인, 대표 추가 부여 |
+| [dashboard_frontend.md](../docs/dashboard_frontend.md) | 홈 대시보드: 출근·휴가 인원, 확인이 필요한 항목, 최근 활동, 메일 요약·긴급 메일, 임직원 연차 |

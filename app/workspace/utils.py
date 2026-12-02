@@ -1869,6 +1869,7 @@ def create_record(
 ) -> dict[str, Any]:
     from attendance.guard import guard_attendance_write
     from employee.employment import apply_employment_change, check_employment_write
+    from approval.guard import guard_approval_write
     from leave.guard import guard_leave_write
     from workspace.access import require_content_write
 
@@ -1898,6 +1899,7 @@ def create_record(
     values[title_property(database).slug] = title
     guard_attendance_write(user, database, values, record, clock=clock, source=source)
     guard_leave_write(user, database, values, record, source=source)
+    guard_approval_write(user, database, values, record, source=source)
     employment = check_employment_write(user, database, values, record)
     apply_values(record, values)
     apply_employment_change(employment)
@@ -1923,6 +1925,7 @@ def update_record(
 ) -> dict[str, Any]:
     from attendance.guard import guard_attendance_write
     from employee.employment import apply_employment_change, check_employment_write
+    from approval.guard import guard_approval_write
     from leave.guard import guard_leave_write
     from workspace.access import require_content_write
     from workspace.blocksync import lock_owner, sync_blocks
@@ -1952,6 +1955,7 @@ def update_record(
             source=source,
         )
         guard_leave_write(user, record.database, values, record, source=source)
+        guard_approval_write(user, record.database, values, record, source=source)
         employment = check_employment_write(user, record.database, values, record)
         apply_values(record, values)
         apply_employment_change(employment)
@@ -1975,6 +1979,7 @@ def update_record(
 @transaction.atomic
 def delete_record(user, record_id: int) -> None:
     from attendance.guard import reject_member_attendance_delete
+    from approval.guard import reject_member_approval_delete
     from leave.guard import reject_member_leave_delete
     from workspace.access import require_content_write
 
@@ -1982,6 +1987,7 @@ def delete_record(user, record_id: int) -> None:
     require_content_write(user, database=record.database)
     reject_member_attendance_delete(user, record)
     reject_member_leave_delete(user, record)
+    reject_member_approval_delete(user, record)
     workspace_id = record.database.workspace_id
     deleted_id = record.id
     record.delete()
@@ -2791,6 +2797,7 @@ def _copy_record_blocks(source: Record, target: Record) -> None:
 @transaction.atomic
 def duplicate_record(user, record_id: int, source: str) -> dict[str, Any]:
     from employee.employment import apply_employment_change, check_employment_write
+    from approval.guard import guard_approval_write, reset_approval_copy
     from leave.guard import guard_leave_write, reset_leave_copy
     from workspace.access import require_content_write
 
@@ -2807,7 +2814,9 @@ def duplicate_record(user, record_id: int, source: str) -> dict[str, Any]:
     values = _raw_values(original)
     values[title_property(original.database).slug] = title
     reset_leave_copy(original.database, values)
+    reset_approval_copy(original.database, values)
     guard_leave_write(user, original.database, values, record, source=source)
+    guard_approval_write(user, original.database, values, record, source=source)
     employment = check_employment_write(user, original.database, values, record)
     apply_values(record, values)
     apply_employment_change(employment)

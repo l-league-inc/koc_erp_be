@@ -31,12 +31,12 @@ class KocPageSeedTests(TestCase):
 
     def test_csv_pages_are_idempotent(self):
         self.assertEqual(self.result["warnings"], [])
-        self.assertEqual(self.result["database_count"], 13)
+        self.assertEqual(self.result["database_count"], 15)
         self.assertEqual(self.result["created_count"], 123)
         self.assertEqual(self.result["record_count"], 123)
         self.assertEqual(
             set(Database.objects.filter(section_slug="hr").values_list("slug", flat=True)),
-            {"employees", "attendance", "leave", "trip"},
+            {"employees", "attendance", "leave", "trip", "expense_request"},
         )
         self.assertFalse(Database.objects.filter(name="통합관리대장").exists())
 

@@ -89,6 +89,7 @@ LOCAL_APPS = [
     "workspace",
     "attendance",
     "employee",
+    "leave",
     "assistant",
     "document",
     "mail",

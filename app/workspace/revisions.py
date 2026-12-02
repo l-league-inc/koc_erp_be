@@ -217,6 +217,7 @@ def _replace_page_blocks(page: Page, blocks: list[dict], actor_id: int | None) -
 def restore_record_revision(user, record_id: int, revision_id: int, source: str) -> dict[str, Any]:
     from workspace.events import publish_workspace_event
     from employee.employment import apply_employment_change, check_employment_write
+    from leave.guard import guard_leave_write
     from workspace.utils import (
         _snapshot,
         apply_values,
@@ -240,6 +241,7 @@ def restore_record_revision(user, record_id: int, revision_id: int, source: str)
     for prop in record.database.properties.all():
         if prop.slug not in values and prop.type != Property.Type.TITLE:
             values[prop.slug] = None
+    guard_leave_write(user, record.database, values, record, source=source)
     employment = check_employment_write(user, record.database, values, record)
     apply_values(record, values)
     apply_employment_change(employment)

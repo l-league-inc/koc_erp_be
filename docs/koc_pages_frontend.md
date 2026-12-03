@@ -139,6 +139,7 @@ CSV에 값이 없어 시드가 미리 넣는 옵션:
 | `overtime_reason` | 야근사유 | `text` |
 | `overtime_status` | 야근승인 | `status` |
 | `confirmed_by` | 확인담당 | `relation` → `employees` |
+| `overtime_reject_reason` | 야근반려사유 | `text` |
 
 출근시각과 퇴근시각은 출퇴근 API가 현재 시각으로 넣습니다. 멤버가 표에서 시각, 지난 근무일, 다른 임직원을 바꾸면 403입니다. 관리자는 표에서 시각을 고칠 수 있습니다. 대화와 MCP로는 관리자도 시각을 넣지 못합니다.
 
@@ -158,9 +159,10 @@ CSV에 값이 없어 시드가 미리 넣는 옵션:
 | `employee` | 임직원 | `relation` → `employees` |
 | `end_date` | 종료일 | `date` |
 | `reason` | 휴가사유 | `text` |
-| `leave_type` | 휴가유형 | `select` |
+| `leave_type` | 휴가유형 | `select` (연차, 오전반차, 오후반차, 반차 + 직접 추가한 유형) |
+| `reject_reason` | 반려사유 | `text` |
 
-휴가 행은 서버가 규칙을 강제합니다. 멤버는 본인 휴가만 쓰고 `approval_status`는 늘 `대기`가 됩니다. `승인`된 행은 멤버가 고치거나 지울 수 없습니다. 연차·반차의 `days`는 서버가 다시 세고, 잔여 연차를 넘으면 409입니다. 자세한 계약은 [leave_frontend.md](leave_frontend.md)를 보세요.
+휴가 행은 서버가 규칙을 강제합니다. 멤버는 본인 휴가만 쓰고 `approval_status`는 늘 `대기`가 됩니다. `승인`된 행은 멤버가 고치거나 지울 수 없습니다. 연차·반차(`오전반차`·`오후반차`, 예전 `반차`)의 `days`는 서버가 다시 세고, 잔여 연차를 넘으면 409입니다. 자세한 계약은 [leave_frontend.md](leave_frontend.md)를 보세요.
 
 ### 출장 `trip`
 
@@ -174,6 +176,9 @@ CSV에 값이 없어 시드가 미리 넣는 옵션:
 | `purpose` | 출장 목적 | `text` |
 | `period` | 출장기간 | `date` |
 | `destination` | 출장지 | `text` |
+| `approval_status` | 승인상태 | `status` (대기, 승인, 반려) |
+| `approver` | 승인자 | `relation` → `employees` |
+| `reject_reason` | 반려사유 | `text` |
 
 `period` 쓰기 예:
 
@@ -195,6 +200,7 @@ CSV에 값이 없어 시드가 미리 넣는 옵션:
 | `reason` | 사유 | `text` |
 | `approval_status` | 승인상태 | `status` (대기, 승인, 반려) |
 | `approver` | 승인자 | `relation` → `employees` |
+| `reject_reason` | 반려사유 | `text` |
 
 [승인 규칙](#신청서-승인-규칙)을 따릅니다.
 
@@ -308,6 +314,7 @@ CSV에 값이 없어 시드가 미리 넣는 옵션:
 | `reason` | 사유 | `text` |
 | `approval_status` | 승인상태 | `status` (대기, 승인, 반려) |
 | `approver` | 승인자 | `relation` → `employees` |
+| `reject_reason` | 반려사유 | `text` |
 
 [승인 규칙](#신청서-승인-규칙)을 따릅니다. 승인된 요청을 보고 발주를 진행합니다. 발주 기록은 아직 `inventory.latest_order` 텍스트입니다.
 
@@ -316,12 +323,13 @@ CSV에 값이 없어 시드가 미리 넣는 옵션:
 `expense_request`와 `purchase_request`는 서버가 같은 규칙을 강제합니다. 표 편집, 업무 대화, MCP 모두 같습니다.
 
 - 멤버가 행을 만들면 `employee`는 로그인한 사람의 임직원 행, `approval_status`는 `대기`가 됩니다. 다른 사람 이름으로 올리면 403입니다.
-- 멤버가 `approval_status`를 `승인`·`반려`로 바꾸거나 `approver`를 넣으면 403입니다.
+- 멤버가 `approval_status`를 `승인`·`반려`로 바꾸거나 `approver`·`reject_reason`을 넣으면 403입니다. 표에서 바뀌지 않은 값을 같이 보내는 것은 괜찮습니다.
 - 멤버는 본인 신청만 고치고 지울 수 있습니다. `승인`된 신청은 고치거나 지울 수 없습니다(403).
 - 반려된 신청을 멤버가 고치면 다시 `대기`가 됩니다.
 - 소유자·관리자는 표에서 `approval_status`를 `승인`·`반려`로 바꿉니다. 승인할 때 `approver`가 비어 있으면 승인한 사람의 임직원 행이 들어갑니다.
 - 멤버가 올리면 소유자·관리자에게 알림이 갑니다(`metadata.kind = "approval"`). 승인·반려되면 신청자에게 알림이 갑니다(`metadata.kind = "approval_decision"`, `decision`). 두 알림 모두 `workspace_id`, `record_id`, `database_slug`가 있습니다.
-- 행을 복제하면 `approval_status`와 `approver`는 비우고 새 신청(`대기`)으로 만듭니다.
+- 반려 사유(`reject_reason`)는 결정 API에서 `reason`으로 남깁니다. 승인하면 비웁니다. 반려된 신청을 멤버가 고쳐 다시 `대기`가 되어도 사유는 다음 결정까지 남습니다.
+- 행을 복제하면 `approval_status`, `approver`, `reject_reason`은 비우고 새 신청(`대기`)으로 만듭니다.
 
 승인 대기 건수는 대시보드 `GET /api/v1/dashboard/summary`에 나옵니다. [dashboard_frontend.md](dashboard_frontend.md)를 보세요.
 

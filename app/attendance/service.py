@@ -8,6 +8,7 @@ from ninja.errors import HttpError
 
 from assistant.agent import find_self_employee
 from workspace.models import RecordActivity
+from approval.reasons import OVERTIME_REJECT_REASON_SLUG, decision_values
 from attendance.guard import ensure_overtime_properties
 from workspace.models import WorkspaceMember
 from workspace.utils import (
@@ -124,8 +125,12 @@ def decide_overtime(
     record_id: int,
     decision: str,
     source: str = RecordActivity.Source.USER,
+    reason: str = "",
 ) -> dict[str, Any]:
-    """관리자가 야근을 승인·반려합니다. MCP에서 불러도 관리자 확인 뒤 결정 경로로 저장합니다."""
+    """관리자가 야근을 승인·반려합니다. MCP에서 불러도 관리자 확인 뒤 결정 경로로 저장합니다.
+
+    반려하면서 reason을 주면 야근반려사유 칸에 남기고, 승인하면 남아 있던 사유를 비웁니다.
+    """
     database, slugs = _attendance(user, workspace_id)
     membership = get_membership(user, workspace_id)
     if membership.role not in {WorkspaceMember.Role.OWNER, WorkspaceMember.Role.ADMIN}:
@@ -140,6 +145,7 @@ def decide_overtime(
         raise HttpError(400, "야근 신청이 없습니다.")
     ensure_overtime_properties(database)
     payload: dict[str, Any] = {"overtime_status": decision}
+    payload.update(decision_values(record, decision, reason, OVERTIME_REJECT_REASON_SLUG))
     if decision == "승인" and "confirmed_by" in slugs:
         approver = find_self_employee(user, workspace_id)
         if approver.get("found"):
@@ -257,6 +263,7 @@ def _status(employee: dict[str, Any], record: dict[str, Any] | None, today: str)
         "overtime_minutes": _minutes_value(values.get("overtime_minutes")),
         "overtime_reason": _reason_text(values.get("overtime_reason")),
         "overtime_status": _status_text(values.get("overtime_status")),
+        "overtime_reject_reason": _reason_text(values.get(OVERTIME_REJECT_REASON_SLUG)),
         "employee_id": int(employee["id"]),
         "employee_title": str(employee["title"]),
     }

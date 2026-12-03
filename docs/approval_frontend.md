@@ -14,6 +14,7 @@ audience: frontend
 - 신청자는 로그인한 사용자의 임직원 행입니다. 사내 이메일이 로그인 이메일과 같은 행을 씁니다. 다른 사람 이름으로는 신청할 수 없습니다(403).
 - 새 신청의 `approval_status`는 항상 `대기`입니다. 관리자·소유자에게 알림이 갑니다.
 - 승인·반려는 워크스페이스 `owner`·`admin`만 합니다. 승인하면 `approver`에 결정한 사람의 임직원 행이 들어가고, 신청자에게 알림이 갑니다.
+- 반려할 때 사유를 남길 수 있습니다(선택). 사유는 각 행의 `반려사유` 칸(`reject_reason`, 야근은 `overtime_reject_reason`)에 저장되고, 신청자는 본인 행에서 봅니다. 아래 [반려 사유](#반려-사유)를 보세요.
 - 승인된 신청은 멤버가 고치거나 지울 수 없습니다.
 
 ## 출장 승인 추가
@@ -100,10 +101,13 @@ audience: frontend
 ## 승인·반려 `POST /decide`
 
 ```json
-{"workspace_id": 1, "kind": "trip", "record_id": 501, "decision": "승인"}
+{"workspace_id": 1, "kind": "trip", "record_id": 501, "decision": "반려", "reason": "일정 재조정 필요"}
 ```
 
-응답: `{"kind": "trip", "record_id": 501, "title": "...", "status": "승인"}`
+응답: `{"kind": "trip", "record_id": 501, "title": "...", "status": "반려", "reject_reason": "일정 재조정 필요"}`
+
+- `reason`은 선택입니다. 500자 이하이고 앞뒤 공백은 지웁니다. 501자 이상이면 400입니다.
+- 승인할 때 보낸 `reason`은 무시합니다.
 
 | 상태 | 뜻 |
 |------|----|
@@ -111,7 +115,25 @@ audience: frontend
 | 404 | 그 종류의 데이터베이스나 레코드가 없음 |
 | 409 | 대기 중인 건이 아님(이미 처리됨) |
 
-기존 `POST /api/v1/leave/decide`, `POST /api/v1/attendance/overtime/decide`도 그대로 씁니다.
+기존 `POST /api/v1/leave/decide`, `POST /api/v1/attendance/overtime/decide`도 그대로 씁니다. 두 API도 같은 `reason`을 받습니다.
+
+## 반려 사유
+
+반려 버튼을 누르면 사유 입력 모달을 띄우고, 입력값을 `reason`으로 보내 주세요. 비워도 반려됩니다.
+
+| 종류 | 저장 칸 | 응답에서 보는 곳 |
+|------|---------|------------------|
+| 휴가 | `leave.reject_reason` | `/leave/decide` 응답 `leave.reject_reason` |
+| 야근 | `attendance.overtime_reject_reason` | `/attendance/overtime/decide` 응답 `overtime_reject_reason`(없으면 `null`) |
+| 출장·지출·구매 | `trip`·`expense_request`·`purchase_request`의 `reject_reason` | — |
+| 공통 | — | `/approval/decide` 응답 `reject_reason`(없으면 `""`) |
+
+- 반려하면서 사유를 주면 칸에 저장합니다. 승인하면 남아 있던 사유를 비웁니다.
+- 신청자가 반려된 건을 고쳐 다시 `대기`로 올려도 사유는 다음 결정까지 남습니다. 내 신청 목록에서 `반려` 행이면 사유를 함께 보여 주세요.
+- 사유는 관리자만 씁니다. 멤버 경로(멤버, MCP·에이전트)에서 바꾸면 403 `반려 사유는 관리자만 적을 수 있습니다.`입니다. 표에서 바뀌지 않은 값을 같이 보내는 것은 괜찮습니다.
+- 복제하면 사유는 따라오지 않습니다.
+- 휴가·출장·지출·구매의 반려 알림 문구 끝에 ` 사유: …`가 붙고, `metadata.reason`에도 들어갑니다. 사유가 없으면 둘 다 없습니다. 야근 결정에는 지금도 신청자 알림이 없습니다.
+- 칸은 시드를 다시 돌리거나 해당 데이터베이스의 첫 저장·결정 때 자동으로 붙습니다.
 
 ## MCP와의 관계
 

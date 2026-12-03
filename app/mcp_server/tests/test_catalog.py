@@ -43,6 +43,7 @@ EXPECTED_TOOLS = {
     "overtime_request",
     "leave_balance",
     "leave_balances",
+    "leave_preview",
     "leave_request",
     "leave_policy",
     "leave_grants",

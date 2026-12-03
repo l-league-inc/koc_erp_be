@@ -177,6 +177,13 @@ TOOLS: tuple[ToolDef, ...] = (
     ),
     ToolDef("leave_balances", "GET", "/api/v1/leave/balances", "read", manager_only=True),
     ToolDef(
+        "leave_preview",
+        "GET",
+        "/api/v1/leave/preview",
+        "read",
+        note="신청 전에 본인 휴가의 사용일수와 신청 뒤 남는 일수를 봅니다. 저장하지 않습니다.",
+    ),
+    ToolDef(
         "leave_request",
         "POST",
         "/api/v1/leave/request",

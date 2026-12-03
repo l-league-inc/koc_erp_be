@@ -119,6 +119,7 @@ PAGES: tuple[dict[str, Any], ...] = (
                 defaults=("대기", "승인", "반려"),
             ),
             col("확인담당", "confirmed_by", Property.Type.RELATION, relation="employees"),
+            col("야근반려사유", "overtime_reject_reason", Property.Type.TEXT),
         ),
     },
     {
@@ -144,6 +145,7 @@ PAGES: tuple[dict[str, Any], ...] = (
             col("종료일", "end_date", Property.Type.DATE),
             col("휴가사유", "reason", Property.Type.TEXT),
             col("휴가유형", "leave_type", Property.Type.SELECT),
+            col("반려사유", "reject_reason", Property.Type.TEXT),
         ),
     },
     {
@@ -170,6 +172,7 @@ PAGES: tuple[dict[str, Any], ...] = (
                 options=("대기", "승인", "반려"),
             ),
             col("승인자", "approver", Property.Type.RELATION, relation="employees"),
+            col("반려사유", "reject_reason", Property.Type.TEXT),
         ),
     },
     {
@@ -199,6 +202,7 @@ PAGES: tuple[dict[str, Any], ...] = (
                 options=("대기", "승인", "반려"),
             ),
             col("승인자", "approver", Property.Type.RELATION, relation="employees"),
+            col("반려사유", "reject_reason", Property.Type.TEXT),
         ),
     },
     {
@@ -359,6 +363,7 @@ PAGES: tuple[dict[str, Any], ...] = (
                 options=("대기", "승인", "반려"),
             ),
             col("승인자", "approver", Property.Type.RELATION, relation="employees"),
+            col("반려사유", "reject_reason", Property.Type.TEXT),
         ),
     },
     {

@@ -6,6 +6,7 @@ from django.db import transaction
 from django.utils import timezone
 from ninja.errors import HttpError
 
+from approval.reasons import REJECT_REASON_SLUG, decision_values
 from assistant.agent import find_self_employee
 from leave.balance import (
     APPROVED,
@@ -20,6 +21,7 @@ from leave.balance import (
     employees_database,
     format_days,
     is_resigned,
+    shortage_message,
 )
 from leave.guard import ensure_leave_properties
 from leave.models import LeaveGrant, LeavePolicy
@@ -82,12 +84,9 @@ def request_leave(
         if leave_type in DEDUCTIBLE:
             Record.objects.select_for_update().filter(id=employee.id).first()
             balance = employee_balance(workspace_id, employee, start_date)
-            if days > balance.available_days:
-                raise HttpError(
-                    409,
-                    f"남은 연차가 부족합니다. 신청 가능 {format_days(balance.available_days)}일, "
-                    f"신청 {format_days(days)}일입니다.",
-                )
+            shortage = shortage_message(balance.available_days, days)
+            if shortage:
+                raise HttpError(409, shortage)
         values: dict[str, Any] = {
             "employee": [employee.id],
             "leave_type": leave_type,
@@ -110,14 +109,70 @@ def request_leave(
     return _result(workspace_id, saved)
 
 
+def preview_leave(
+    user,
+    workspace_id: int,
+    leave_type: str,
+    start_date: date,
+    end_date: date | None,
+) -> dict[str, Any]:
+    """신청 전에 본인 휴가의 사용일수와 신청 뒤 남는 일수를 계산합니다. 아무것도 저장하지 않습니다.
+
+    일수 오류(400)와 잔여 부족 문구는 신청(request_leave)과 같습니다.
+    """
+    database = _leave_database(user, workspace_id)
+    employee = _self_record(user, workspace_id)
+    leave_type = str(leave_type or "").strip()
+    if not leave_type:
+        raise HttpError(400, "휴가유형이 필요합니다.")
+    prop = database.properties.filter(slug="leave_type").first()
+    if prop is not None:
+        leave_type = _known_option(prop, leave_type)
+    end = end_date or start_date
+    days = count_days(leave_type, start_date, end)
+    deductible = leave_type in DEDUCTIBLE
+    balance = None
+    available_after = None
+    message = ""
+    if deductible:
+        found = employee_balance(workspace_id, employee, start_date)
+        balance = found.as_dict()
+        available_after = found.available_days - days
+        message = shortage_message(found.available_days, days)
+    return {
+        "leave_type": leave_type,
+        "start_date": start_date,
+        "end_date": end,
+        "days": days,
+        "deductible": deductible,
+        "balance": balance,
+        "available_after": available_after,
+        "can_request": not message,
+        "message": message,
+    }
+
+
+def _known_option(prop, raw: str) -> str:
+    from workspace.utils import match_option_name
+
+    name = match_option_name(prop, raw)
+    if name is None:
+        raise HttpError(400, f"{prop.name}에 없는 값입니다.")
+    return name
+
+
 def decide_leave(
     user,
     workspace_id: int,
     record_id: int,
     decision: str,
     source: str = RecordActivity.Source.USER,
+    reason: str = "",
 ) -> dict[str, Any]:
-    """관리자가 휴가를 승인·반려합니다. MCP에서 불러도 관리자 확인 뒤 결정 경로로 저장합니다."""
+    """관리자가 휴가를 승인·반려합니다. MCP에서 불러도 관리자 확인 뒤 결정 경로로 저장합니다.
+
+    반려하면서 reason을 주면 반려사유 칸에 남기고, 승인하면 남아 있던 반려사유를 비웁니다.
+    """
     database = _leave_database(user, workspace_id)
     _require_manager(user, workspace_id, "관리자만 휴가를 승인할 수 있습니다.")
     if decision not in {APPROVED, "반려"}:
@@ -133,10 +188,12 @@ def decide_leave(
         current = _text(export_values(record).get("approval_status"))
         if current != WAITING:
             raise HttpError(409, "대기 중인 휴가만 승인하거나 반려할 수 있습니다.")
+        values: dict[str, Any] = {"approval_status": decision}
+        values.update(decision_values(record, decision, reason))
         saved = update_record(
             user,
             record.id,
-            {"values": {"approval_status": decision}},
+            {"values": values},
             source,
             manager_decision=True,
         )
@@ -288,6 +345,7 @@ def _leave_view(saved: dict[str, Any]) -> dict[str, Any]:
         "days": as_decimal(values.get("days")),
         "approval_status": _text(values.get("approval_status")),
         "reason": _text(values.get("reason")),
+        "reject_reason": _text(values.get(REJECT_REASON_SLUG)),
         "approver_id": approver[0],
         "approver_title": approver[1],
     }

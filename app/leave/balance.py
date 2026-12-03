@@ -1,7 +1,7 @@
 """임직원 한 명의 연차 잔여를 계산합니다.
 
 총연차 = 법정 연차(입사일·기준으로 계산) + 대표가 더 준 휴가(같은 기간)
-사용 = 승인된 연차·반차 일수, 대기 = 대기 중인 연차·반차 일수
+사용 = 승인된 연차·반차(오전·오후) 일수, 대기 = 대기 중인 연차·반차 일수
 잔여 = 총연차 − 사용, 신청 가능 = 잔여 − 대기
 휴가는 시작일이 속한 기간에 들어갑니다.
 """
@@ -28,8 +28,17 @@ REJECTED = "반려"
 STATUS_NAMES = (WAITING, APPROVED, REJECTED)
 
 ANNUAL = "연차"
+AM_HALF = "오전반차"
+PM_HALF = "오후반차"
+# 오전/오후 구분 전에 쓰던 유형입니다. 예전 행과 표 입력을 위해 계속 0.5일로 셉니다.
 HALF = "반차"
-DEDUCTIBLE: dict[str, Decimal] = {ANNUAL: Decimal("1"), HALF: Decimal("0.5")}
+HALF_TYPES = frozenset({AM_HALF, PM_HALF, HALF})
+DEDUCTIBLE: dict[str, Decimal] = {
+    ANNUAL: Decimal("1"),
+    AM_HALF: Decimal("0.5"),
+    PM_HALF: Decimal("0.5"),
+    HALF: Decimal("0.5"),
+}
 
 
 @dataclass(frozen=True)
@@ -201,18 +210,28 @@ def employee_balance(
 
 
 def count_days(leave_type: str, start: date, end: date | None) -> Decimal:
-    """연차는 평일 수, 반차는 0.5일입니다. 다른 유형도 평일 수로 셉니다."""
+    """연차는 평일 수, 오전반차·오후반차(예전 반차 포함)는 0.5일입니다. 다른 유형도 평일 수로 셉니다."""
     end = end or start
     if end < start:
         raise HttpError(400, "휴가 종료일은 시작일보다 빠를 수 없습니다.")
-    if leave_type == HALF:
+    if leave_type in HALF_TYPES:
         if end != start:
             raise HttpError(400, "반차는 하루만 신청할 수 있습니다.")
-        return DEDUCTIBLE[HALF]
+        return DEDUCTIBLE[leave_type]
     weekdays = accrual.weekdays_between(start, end)
     if weekdays == 0:
         raise HttpError(400, "휴가 기간에 평일이 없습니다.")
     return Decimal(weekdays)
+
+
+def shortage_message(available: Decimal, days: Decimal) -> str:
+    """신청 일수가 신청 가능 일수를 넘으면 409 문구를, 아니면 빈 문자열을 돌려줍니다."""
+    if days <= available:
+        return ""
+    return (
+        f"남은 연차가 부족합니다. 신청 가능 {format_days(available)}일, "
+        f"신청 {format_days(days)}일입니다."
+    )
 
 
 def default_days(leave_type: str, start: date | None, end: date | None) -> Decimal:

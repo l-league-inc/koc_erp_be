@@ -6,13 +6,14 @@ from ninja.testing import TestAsyncClient
 
 from user.utils import get_access_token
 from workspace.api import router
-from workspace.models import Workspace, WorkspaceMember
+from workspace.models import Database, Property, RecordActivity, Workspace, WorkspaceMember
+from workspace.utils import create_record
 
 User = get_user_model()
 Role = WorkspaceMember.Role
 
 
-class WorkspaceMemberManageTests(TestCase):
+class MemberFixture(TestCase):
     def setUp(self):
         cache.clear()
         self.client = TestAsyncClient(router)
@@ -43,6 +44,8 @@ class WorkspaceMemberManageTests(TestCase):
     def url(self, suffix: str = "") -> str:
         return f"/{self.workspace.id}/member{suffix}"
 
+
+class WorkspaceMemberManageTests(MemberFixture):
     async def test_manager_lists_member_details(self):
         response = await self.client.get(self.url("/manage"), headers=self.headers(self.admin))
         self.assertEqual(response.status_code, 200, response.content)
@@ -196,6 +199,81 @@ class WorkspaceMemberManageTests(TestCase):
         await self.client.delete(self.url(f"/{self.member.id}"), headers=self.headers(self.owner))
         response = await self.client.get(self.url(), headers=self.headers(self.member))
         self.assertEqual(response.status_code, 403)
+
+
+class MemberEmploymentLinkTests(MemberFixture):
+    """멤버 내보내기와 퇴사 처리는 따로 두고, 관리 목록에 임직원 연결을 보여 줍니다."""
+
+    def setUp(self):
+        super().setUp()
+        self.employees = Database.objects.create(
+            workspace=self.workspace, name="임직원", slug="employees"
+        )
+        options = {
+            "options": [
+                {"id": "employed", "name": "재직", "color": "green"},
+                {"id": "on_leave", "name": "휴직", "color": "yellow"},
+                {"id": "resigned", "name": "퇴사", "color": "gray"},
+            ]
+        }
+        for name, slug, prop_type, config in (
+            ("이름", "title", Property.Type.TITLE, {}),
+            ("사내 이메일", "email", Property.Type.EMAIL, {}),
+            ("재직상태", "employment_status", Property.Type.STATUS, options),
+        ):
+            Property.objects.create(
+                database=self.employees, name=name, slug=slug, type=prop_type, config=config
+            )
+        # 대소문자가 달라도 같은 사람으로 봅니다.
+        self.member_row = self._employee("member", "Member@Example.com", "재직")
+        self.admin_row = self._employee("admin", "admin@example.com", "퇴사")
+
+    def _employee(self, title: str, email: str, status: str) -> dict:
+        return create_record(
+            self.owner,
+            self.employees.id,
+            {"title": title, "values": {"email": email, "employment_status": status}},
+            RecordActivity.Source.USER,
+        )
+
+    async def test_manage_list_shows_linked_employee(self):
+        response = await self.client.get(self.url("/manage"), headers=self.headers(self.owner))
+        self.assertEqual(response.status_code, 200, response.content)
+        by_id = {item["user_id"]: item for item in response.json()}
+        self.assertEqual(by_id[self.member.id]["employee_record_id"], self.member_row["id"])
+        self.assertEqual(by_id[self.member.id]["employment_status"], "재직")
+        self.assertEqual(by_id[self.admin.id]["employment_status"], "퇴사")
+        self.assertIsNone(by_id[self.owner.id]["employee_record_id"])
+        self.assertIsNone(by_id[self.owner.id]["employment_status"])
+
+    async def test_employed_member_must_resign_first(self):
+        response = await self.client.delete(
+            self.url(f"/{self.member.id}"), headers=self.headers(self.owner)
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["detail"], "재직 중인 임직원입니다. 먼저 퇴사 처리하세요.")
+        self.assertTrue(
+            await WorkspaceMember.objects.filter(
+                workspace=self.workspace, user=self.member
+            ).aexists()
+        )
+
+    async def test_resigned_or_unlinked_member_can_be_removed(self):
+        resigned = await self.client.delete(
+            self.url(f"/{self.admin.id}"), headers=self.headers(self.owner)
+        )
+        self.assertEqual(resigned.status_code, 204, resigned.content)
+
+        outsider = await sync_create_user("partner@example.com")
+        added = await self.client.post(
+            self.url(), json={"user_id": outsider.id}, headers=self.headers(self.owner)
+        )
+        self.assertEqual(added.status_code, 201, added.content)
+        self.assertIsNone(added.json()["employee_record_id"])
+        removed = await self.client.delete(
+            self.url(f"/{outsider.id}"), headers=self.headers(self.owner)
+        )
+        self.assertEqual(removed.status_code, 204, removed.content)
 
 
 async def sync_create_user(email: str):

@@ -27,6 +27,12 @@ class WorkspaceMemberDetailResponseSchema(Schema):
     user_status: str
     role: str
     joined_at: datetime
+    employee_record_id: Optional[int] = Field(
+        None, description="사내 이메일로 연결된 임직원 레코드 id. 연결된 행이 없거나 여럿이면 null"
+    )
+    employment_status: Optional[str] = Field(
+        None, description="연결된 임직원의 재직상태(재직, 휴직, 퇴사). 연결이 없거나 비어 있으면 null"
+    )
 
 
 class PropertyResponseSchema(Schema):

@@ -187,6 +187,44 @@ class TestAuth(TestCase):
         self.assertIn("access", cookies)
         self.assertIn("refresh", cookies)
 
+    async def test_login_resigned_account_shows_reason(self):
+        """퇴사로 막힌 계정은 비밀번호가 맞으면 403과 사유를 받습니다."""
+        self.user.is_active = False
+        self.user.status = User.UserStatusChoice.SUSPENDED
+        await self.user.asave(update_fields=["is_active", "status"])
+        response = await self.client.post(
+            "/login", json={"email": self.user.email, "password": "password1234!"}
+        )
+        self.assertEqual(response.status_code, 403, response.content)
+        self.assertEqual(
+            response.json()["detail"],
+            "퇴사 처리되어 로그인할 수 없습니다. 관리자에게 문의하세요.",
+        )
+
+    async def test_login_resigned_account_wrong_password_stays_generic(self):
+        """비밀번호가 틀리면 막힌 계정이어도 기존 404 문구입니다."""
+        self.user.is_active = False
+        await self.user.asave(update_fields=["is_active"])
+        response = await self.client.post(
+            "/login", json={"email": self.user.email, "password": "wrong-password1"}
+        )
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json()["detail"], "이메일 또는 비밀번호가 일치하지 않습니다.")
+
+    async def test_login_suspended_account_blocked(self):
+        """관리자가 정지한 활성 계정은 로그인 대신 403과 사유를 받습니다."""
+        self.user.status = User.UserStatusChoice.SUSPENDED
+        await self.user.asave(update_fields=["status"])
+        response = await self.client.post(
+            "/login", json={"email": self.user.email, "password": "password1234!"}
+        )
+        self.assertEqual(response.status_code, 403, response.content)
+        self.assertEqual(
+            response.json()["detail"],
+            "관리자에 의해 정지된 계정입니다. 관리자에게 문의하세요.",
+        )
+        self.assertFalse(await Jwt.objects.filter(user=self.user).aexists())
+
     async def test_me(self):
         """내 정보 조회 테스트"""
         headers = await self.authenticate()

@@ -13,6 +13,7 @@ audience: frontend
 2. 응답의 `id`로 `POST /api/v1/workspace/{workspace_id}/member`를 불러 워크스페이스에 넣습니다. 이미 가입한 사람은 1번 없이 이메일만으로 넣을 수 있습니다.
 3. 멤버 관리 화면은 `GET /api/v1/workspace/{workspace_id}/member/manage`로 그립니다.
 4. 역할 변경은 `PATCH`, 내보내기는 `DELETE`입니다. 내보내도 계정은 남고, 같은 사람을 다시 넣을 수 있습니다.
+5. 임직원(재직·휴직)은 내보내지 않고 **퇴사 처리**합니다. 아래 [내보내기와 퇴사 처리](#내보내기와-퇴사-처리)를 보세요.
 
 ## 유저 등록 `POST /api/v1/auth/admin-signup`
 
@@ -57,9 +58,15 @@ audience: frontend
   "phone_number": "01055556666",
   "user_status": "A",
   "role": "member",
-  "joined_at": "2026-11-10T16:00:00"
+  "joined_at": "2026-11-10T16:00:00",
+  "employee_record_id": 42,
+  "employment_status": "재직"
 }
 ```
+
+- `employee_record_id`: 사내 이메일(대소문자 무시)이 계정 이메일과 같은 `employees` 행 id입니다. 맞는 행이 없거나 여러 건이면 `null`입니다.
+- `employment_status`: 그 행의 재직상태(`재직`, `휴직`, `퇴사`)입니다. 연결이 없거나 칸이 비어 있으면 `null`입니다.
+- 등록(`POST`)과 역할 변경(`PATCH`) 응답에도 같은 두 칸이 있습니다.
 
 등록 본문은 `user_id`와 `email` 중 정확히 하나, 그리고 선택 `role`(기본 `member`)입니다.
 
@@ -79,7 +86,30 @@ audience: frontend
 - 마지막 `owner`는 역할을 낮추거나 내보낼 수 없습니다(400). 먼저 다른 사람을 owner로 올립니다.
 - 이미 멤버면 400, 없는 유저나 탈퇴한 유저는 404, 멤버가 아닌 사람 변경·삭제는 404입니다. 역할 값이 틀리면 400입니다.
 - 내보내진 사람은 그 워크스페이스 API가 403이 됩니다.
+- 연결된 임직원이 `퇴사`가 아니면(재직·휴직·상태 비어 있음) 내보내기가 409 `재직 중인 임직원입니다. 먼저 퇴사 처리하세요.`입니다.
 - 이 변경은 WebSocket 이벤트를 보내지 않습니다. 목록은 화면에서 다시 조회합니다.
+
+## 내보내기와 퇴사 처리
+
+두 기능은 합치지 않고 따로 둡니다. 하는 일이 다르기 때문입니다.
+
+| | 퇴사 처리 | 멤버 내보내기 |
+|---|---|---|
+| API | `POST /api/v1/employee/resign` ([employee_frontend.md](employee_frontend.md)) | `DELETE /api/v1/workspace/{workspace_id}/member/{user_id}` |
+| 대상 | 임직원 명부에 있는 사람 | 임직원이 아닌 사람(외부 협업자 등), 또는 이미 퇴사한 사람 |
+| 로그인 | 막힘(로그인 시 403 안내) | 그대로. 다른 워크스페이스는 계속 씀 |
+| 이 워크스페이스 멤버십·역할 | 남김. 복직하면 그대로 돌아옴 | 지움. 다시 넣으면 새로 등록 |
+| 되돌리기 | `POST /api/v1/employee/reinstate` | 다시 `POST /member` |
+
+멤버 관리 화면의 버튼은 관리 목록의 `employment_status`로 고릅니다.
+
+| `employment_status` | 보여 줄 버튼 |
+|---------------------|--------------|
+| `재직`, `휴직` | 「퇴사 처리」. 내보내기는 숨기거나 비활성 |
+| `퇴사` | 「복직」, 「내보내기」(완전히 정리할 때) |
+| `null`(임직원 아님) | 「내보내기」 |
+
+「퇴사 처리」는 `employee_record_id`를 `record_id`로 넘겨 `POST /api/v1/employee/resign`을 부릅니다. 처리 뒤 목록을 다시 조회하면 `employment_status`가 `퇴사`, `user_status`가 `S`로 바뀝니다.
 
 ## 구현 체크리스트
 
@@ -87,6 +117,7 @@ audience: frontend
 - 403이면 「등록 권한이 없습니다」를 보이고, `admin`은 역할 선택에서 `admin`/`owner`를 숨긴다.
 - 등록 직후 멤버 관리 목록을 다시 조회한다.
 - 마지막 owner의 변경·내보내기 버튼은 비활성으로 둔다.
+- 재직·휴직 임직원에게는 내보내기 대신 퇴사 처리 버튼을 보인다. 409가 오면 `detail`을 그대로 보여 준다.
 
 ## 내 정보 수정 `PATCH /api/v1/auth/me`
 

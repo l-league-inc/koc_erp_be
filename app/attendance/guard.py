@@ -10,6 +10,7 @@ from typing import Any
 from django.utils import timezone
 from ninja.errors import HttpError
 
+from approval.reasons import OVERTIME_REJECT_REASON_SLUG, reject_member_reason_write
 from workspace.models import Property, PropertyValue, Record, RecordActivity, WorkspaceMember
 
 _CLOCK_SLUGS = ("check_in", "check_out", "registered_at")
@@ -23,11 +24,12 @@ _STATUS_OPTIONS = (
 
 
 def ensure_overtime_properties(database) -> None:
-    """야근 시간·사유·승인 속성이 없으면 추가합니다."""
+    """야근 시간·사유·승인·반려사유 속성이 없으면 추가합니다."""
     specs = (
         ("overtime_minutes", "야근시간(분)", Property.Type.NUMBER, {}),
         ("overtime_reason", "야근사유", Property.Type.TEXT, {}),
         ("overtime_status", "야근승인", Property.Type.STATUS, {"options": list(_STATUS_OPTIONS)}),
+        ("overtime_reject_reason", "야근반려사유", Property.Type.TEXT, {}),
     )
     position = database.properties.order_by("-position").values_list("position", flat=True).first() or 0
     for slug, name, prop_type, config in specs:
@@ -80,6 +82,8 @@ def guard_attendance_write(
     )
     _reject_clock_changes(record, values, may_correct)
     _reject_identity_changes(user, database.workspace_id, record, values, may_correct)
+    if not may_correct:
+        reject_member_reason_write(record, values, OVERTIME_REJECT_REASON_SLUG)
     if not any(slug in values for slug in _OVERTIME_SLUGS):
         return
     ensure_overtime_properties(database)

@@ -16,6 +16,7 @@ from django.utils import timezone
 
 from mcp_server.models import OAuthAuthorizationCode, OAuthClient
 from mcp_server.oauth_metadata import authorization_server_issuer
+from user.login_guard import ablocked_login_message, blocked_reason
 from user.models import Jwt
 from user.utils import get_access_token, get_refresh_token
 
@@ -339,7 +340,11 @@ async def exchange_refresh_token(
 async def authenticate_oauth_user(email: str, password: str) -> tuple[Any | None, str]:
     user = await aauthenticate(None, email=email.strip(), password=password)
     if user is None:
-        return None, "이메일 또는 비밀번호가 일치하지 않습니다."
+        blocked = await ablocked_login_message(email, password)
+        return None, blocked or "이메일 또는 비밀번호가 일치하지 않습니다."
+    blocked = blocked_reason(user)
+    if blocked:
+        return None, blocked
     if _blocked(user):
         return None, "정지되었거나 탈퇴한 계정입니다."
     user.last_login = timezone.make_aware(timezone.now())

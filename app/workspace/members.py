@@ -6,6 +6,7 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from ninja.errors import HttpError
 
+from employee.employment import EmployeeLink, employee_links
 from workspace.models import WorkspaceMember
 from workspace.utils import get_membership
 
@@ -15,8 +16,16 @@ Role = WorkspaceMember.Role
 MANAGER_ROLES = {Role.OWNER, Role.ADMIN}
 
 
-def serialize_member_detail(member: WorkspaceMember) -> dict[str, Any]:
+def serialize_member_detail(
+    member: WorkspaceMember,
+    links: dict[str, EmployeeLink] | None = None,
+) -> dict[str, Any]:
+    """links를 주지 않으면 이 멤버의 임직원 연결만 따로 찾습니다."""
     user = member.user
+    email = (user.email or "").strip().lower()
+    if links is None:
+        links = employee_links(member.workspace_id, [email])
+    link = links.get(email)
     return {
         "user_id": member.user_id,
         "name": user.name or "",
@@ -25,6 +34,8 @@ def serialize_member_detail(member: WorkspaceMember) -> dict[str, Any]:
         "user_status": user.status,
         "role": member.role,
         "joined_at": member.created_at,
+        "employee_record_id": None if link is None else link.record_id,
+        "employment_status": None if link is None else link.status,
     }
 
 
@@ -79,7 +90,9 @@ def list_member_details(user, workspace_id: int) -> list[dict[str, Any]]:
         .select_related("user")
         .order_by("id")
     )
-    return [serialize_member_detail(member) for member in members]
+    members = list(members)
+    links = employee_links(workspace_id, [member.user.email for member in members])
+    return [serialize_member_detail(member, links) for member in members]
 
 
 @transaction.atomic
@@ -131,4 +144,7 @@ def remove_member(user, workspace_id: int, target_user_id: int) -> None:
     target = _target_membership(workspace_id, target_user_id)
     _require_owner_for_privileged(actor, target.role)
     _ensure_other_owner_remains(workspace_id, target)
+    link = employee_links(workspace_id, [target.user.email]).get((target.user.email or "").strip().lower())
+    if link is not None and link.is_employed:
+        raise HttpError(409, "재직 중인 임직원입니다. 먼저 퇴사 처리하세요.")
     target.delete()

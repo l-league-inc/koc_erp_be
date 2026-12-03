@@ -16,13 +16,22 @@ from typing import Any
 
 from ninja.errors import HttpError
 
+from approval.reasons import (
+    REJECT_REASON_SLUG,
+    ensure_reason_property,
+    incoming_reason,
+    reject_member_reason_write,
+    with_reason,
+)
 from attendance.guard import _employee_ids, _is_manager, _self_employee_id
 from leave.balance import (
+    AM_HALF,
     ANNUAL,
     APPROVED,
     DEDUCTIBLE,
     HALF,
     LEAVE_SLUG,
+    PM_HALF,
     REJECTED,
     WAITING,
     as_date,
@@ -31,6 +40,7 @@ from leave.balance import (
     employee_balance,
     ensure_property,
     format_days,
+    shortage_message,
 )
 from workspace.models import Database, Property, PropertyValue, Record, RecordActivity, WorkspaceMember
 
@@ -44,6 +54,8 @@ STATUS_OPTIONS = (
 )
 TYPE_OPTIONS = (
     {"id": "annual", "name": ANNUAL, "color": "blue"},
+    {"id": "half_am", "name": AM_HALF, "color": "purple"},
+    {"id": "half_pm", "name": PM_HALF, "color": "pink"},
     {"id": "half", "name": HALF, "color": "purple"},
 )
 
@@ -91,6 +103,7 @@ def ensure_leave_properties(database: Database) -> None:
     )
     _add_options(status, STATUS_OPTIONS)
     _add_options(leave_type, TYPE_OPTIONS)
+    ensure_reason_property(database)
 
 
 def guard_leave_write(
@@ -108,6 +121,11 @@ def guard_leave_write(
     """
     if database.slug != LEAVE_SLUG or values is None:
         return
+    if REJECT_REASON_SLUG in values and not (
+        _is_manager(user, database.workspace_id)
+        and (source == RecordActivity.Source.USER or decision)
+    ):
+        reject_member_reason_write(record, values)
     stored = _stored_state(record)
     is_new = not any(stored.key()[:-1]) and not stored.approver_ids
     if not (_GUARDED_SLUGS & values.keys()) and not is_new:
@@ -212,7 +230,7 @@ def _manager_write(
             if approver is not None and _has_property(record, "approver"):
                 values["approver"] = [approver]
     if incoming.status in {APPROVED, REJECTED} and incoming.status != stored.status and record is not None:
-        _notify_requester(user, workspace_id, record, incoming)
+        _notify_requester(user, workspace_id, record, incoming, incoming_reason(record, values))
 
 
 def _settle_days(values: dict[str, Any], state: LeaveState, *, recount: bool) -> None:
@@ -236,12 +254,9 @@ def _require_available(workspace_id: int, record: Record | None, state: LeaveSta
     balance = _balance(workspace_id, record, state)
     if balance is None or state.days is None:
         return
-    if state.days > balance.available_days:
-        raise HttpError(
-            409,
-            f"남은 연차가 부족합니다. 신청 가능 {format_days(balance.available_days)}일, "
-            f"신청 {format_days(state.days)}일입니다.",
-        )
+    shortage = shortage_message(balance.available_days, state.days)
+    if shortage:
+        raise HttpError(409, shortage)
 
 
 def _require_remaining(workspace_id: int, record: Record | None, state: LeaveState) -> None:
@@ -435,7 +450,7 @@ def _notify_managers(user, workspace_id: int, record: Record, state: LeaveState)
             continue
 
 
-def _notify_requester(user, workspace_id: int, record: Record, state: LeaveState) -> None:
+def _notify_requester(user, workspace_id: int, record: Record, state: LeaveState, reason: str = "") -> None:
     if len(state.employee_ids) != 1:
         return
     try:
@@ -449,8 +464,10 @@ def _notify_requester(user, workspace_id: int, record: Record, state: LeaveState
     target = linked_user(employee)
     if target is None or target.id == user.id:
         return
-    message = f"휴가가 {state.status}되었습니다. ({_describe(state)})"
+    message = with_reason(f"휴가가 {state.status}되었습니다. ({_describe(state)})", state.status, reason)
     metadata = {**_metadata("leave_decision", workspace_id, record), "decision": state.status}
+    if state.status == REJECTED and reason:
+        metadata["reason"] = reason
     try:
         make_notification_sync(target, message, metadata)
     except Exception:
@@ -458,9 +475,9 @@ def _notify_requester(user, workspace_id: int, record: Record, state: LeaveState
 
 
 def reset_leave_copy(database: Database, values: dict[str, Any]) -> None:
-    """휴가를 복제하면 승인 상태와 승인자는 가져오지 않고 새 신청으로 둡니다."""
+    """휴가를 복제하면 승인 상태·승인자·반려 사유는 가져오지 않고 새 신청으로 둡니다."""
     if database.slug != LEAVE_SLUG:
         return
-    for slug in ("approval_status", "approver"):
+    for slug in ("approval_status", "approver", REJECT_REASON_SLUG):
         if slug in values:
             values[slug] = None

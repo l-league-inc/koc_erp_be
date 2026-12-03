@@ -214,7 +214,18 @@ class OAuthAuthorizationFlowTest(TestCase):
             "password": "password1234!",
         })
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "정지되었거나 탈퇴한 계정입니다.")
+        self.assertContains(response, "관리자에 의해 정지된 계정입니다. 관리자에게 문의하세요.")
+
+    def test_resigned_user_sees_reason(self) -> None:
+        self.user.is_active = False
+        self.user.save(update_fields=["is_active"])
+        response = self.client.post("/oauth/authorize", {
+            **self.params,
+            "email": "oauth@example.com",
+            "password": "password1234!",
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "퇴사 처리되어 로그인할 수 없습니다. 관리자에게 문의하세요.")
 
     @override_settings(MCP_OAUTH_CLIENT_SECRET="portal-secret")
     def test_basic_auth_accepts_configured_secret(self) -> None:

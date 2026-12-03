@@ -27,16 +27,35 @@ class LeaveBalanceSchema(Schema):
 
 class LeaveRequestSchema(Schema):
     workspace_id: int = Field(description="워크스페이스 id")
-    leave_type: str = Field(description="휴가유형. 연차·반차는 잔여에서 빠지고, 그 밖의 유형은 기록만 합니다.")
+    leave_type: str = Field(
+        description="휴가유형. 연차·오전반차·오후반차(예전 반차 포함)는 잔여에서 빠지고, 그 밖의 유형은 기록만 합니다."
+    )
     start_date: date = Field(description="시작일")
     end_date: Optional[date] = Field(None, description="종료일. 비우면 시작일과 같습니다.")
     reason: str = Field("", max_length=500, description="휴가사유")
+
+
+class LeavePreviewSchema(Schema):
+    leave_type: str = Field(description="휴가유형(선택지 이름으로 맞춘 값)")
+    start_date: date = Field(description="시작일")
+    end_date: date = Field(description="종료일. 요청에서 비웠으면 시작일과 같습니다.")
+    days: float = Field(description="이 신청에 쓰일 사용일수. 연차는 평일 수, 반차는 0.5")
+    deductible: bool = Field(description="잔여 연차에서 빠지는 유형이면 true")
+    balance: Optional[LeaveBalanceSchema] = Field(
+        None, description="신청 전 잔여 연차. 차감 유형이 아니면 null"
+    )
+    available_after: Optional[float] = Field(
+        None, description="신청하면 남는 신청 가능 일수 = 신청 가능 − 사용일수. 차감 유형이 아니면 null"
+    )
+    can_request: bool = Field(description="지금 신청할 수 있으면 true")
+    message: str = Field("", description="신청할 수 없을 때 그 이유. 신청 API의 409 문구와 같습니다")
 
 
 class LeaveDecisionSchema(Schema):
     workspace_id: int = Field(description="워크스페이스 id")
     record_id: int = Field(description="휴가 레코드 id")
     decision: Literal["승인", "반려"] = Field(description="승인 또는 반려")
+    reason: str = Field("", max_length=500, description="반려 사유. 선택이고 반려할 때만 저장합니다")
 
 
 class LeaveRecordSchema(Schema):
@@ -50,6 +69,7 @@ class LeaveRecordSchema(Schema):
     days: Optional[float] = Field(None, description="사용일수")
     approval_status: str = Field("", description="대기, 승인, 반려")
     reason: str = Field("", description="휴가사유")
+    reject_reason: str = Field("", description="반려 사유. 없으면 빈 문자열")
     approver_id: Optional[int] = Field(None, description="승인자 임직원 레코드 id")
     approver_title: str = Field("", description="승인자 이름")
 

@@ -334,6 +334,57 @@ class AttendanceApiTests(AttendanceFixture):
         self.assertEqual(locked.exception.status_code, 403)
         self.assertEqual(locked.exception.message, "근무 기록은 직접 삭제할 수 없습니다.")
 
+    async def test_overtime_reject_reason_is_saved_and_member_cannot_write_it(self):
+        member = await sync_to_async(self._member)()
+        await sync_to_async(self._person)("이멤버", member.email)
+        with patch("attendance.service.timezone.now", return_value=MORNING):
+            clocked = await self.client.post(
+                "/clock-in", json={"workspace_id": self.workspace.id}, headers=self.headers(member)
+            )
+            record_id = clocked.json()["record_id"]
+            await self.client.post(
+                "/overtime",
+                json={"workspace_id": self.workspace.id, "minutes": 60, "reason": "점검"},
+                headers=self.headers(member),
+            )
+            rejected = await self.client.post(
+                "/overtime/decide",
+                json={
+                    "workspace_id": self.workspace.id,
+                    "record_id": record_id,
+                    "decision": "반려",
+                    "reason": "사전 협의 없음",
+                },
+                headers=self.headers(),
+            )
+        self.assertEqual(rejected.status_code, 200, rejected.json())
+        self.assertEqual(rejected.json()["overtime_status"], "반려")
+        self.assertEqual(rejected.json()["overtime_reject_reason"], "사전 협의 없음")
+
+        with self.assertRaises(HttpError) as denied:
+            await sync_to_async(update_record)(
+                member,
+                record_id,
+                {"values": {"overtime_reject_reason": ""}},
+                RecordActivity.Source.USER,
+            )
+        self.assertEqual(denied.exception.status_code, 403)
+        self.assertEqual(denied.exception.message, "반려 사유는 관리자만 적을 수 있습니다.")
+
+        with patch("attendance.service.timezone.now", return_value=MORNING):
+            await self.client.post(
+                "/overtime",
+                json={"workspace_id": self.workspace.id, "minutes": 30, "reason": "협의 완료"},
+                headers=self.headers(member),
+            )
+            approved = await self.client.post(
+                "/overtime/decide",
+                json={"workspace_id": self.workspace.id, "record_id": record_id, "decision": "승인"},
+                headers=self.headers(),
+            )
+        self.assertEqual(approved.status_code, 200, approved.json())
+        self.assertIsNone(approved.json()["overtime_reject_reason"])
+
     async def test_overtime_requires_clock_in_and_rejects_other_people(self):
         member = await sync_to_async(self._member)()
         await sync_to_async(self._person)("이멤버", member.email)

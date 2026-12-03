@@ -12,6 +12,13 @@ from typing import Any
 
 from ninja.errors import HttpError
 
+from approval.reasons import (
+    REJECT_REASON_SLUG,
+    ensure_reason_property,
+    incoming_reason,
+    reject_member_reason_write,
+    with_reason,
+)
 from attendance.guard import _employee_ids, _is_manager, _self_employee_id
 from leave.balance import APPROVED, REJECTED, WAITING, ensure_property
 from leave.guard import STATUS_OPTIONS, _add_options, _option, _safe_ids, _self_id
@@ -49,7 +56,7 @@ class ApprovalState:
 
 
 def ensure_approval_properties(database: Database) -> None:
-    """승인상태 선택지(대기/승인/반려)와 승인자 열이 없으면 붙입니다."""
+    """승인상태 선택지(대기/승인/반려), 반려사유, 승인자 열이 없으면 붙입니다."""
     if database.slug not in APPROVAL_SLUGS:
         return
     status = ensure_property(
@@ -60,6 +67,7 @@ def ensure_approval_properties(database: Database) -> None:
         {"options": [dict(option) for option in STATUS_OPTIONS]},
     )
     _add_options(status, STATUS_OPTIONS)
+    ensure_reason_property(database)
     if not database.properties.filter(slug="approver").exists():
         employees = Database.objects.filter(workspace_id=database.workspace_id, slug="employees").first()
         if employees is not None:
@@ -97,6 +105,7 @@ def guard_approval_write(
     if manager:
         _manager_write(user, database, record, values, stored, incoming)
     else:
+        reject_member_reason_write(record, values)
         _member_write(user, database, record, values, stored, incoming)
 
 
@@ -115,10 +124,10 @@ def reject_member_approval_delete(user, record: Record) -> None:
 
 
 def reset_approval_copy(database: Database, values: dict[str, Any]) -> None:
-    """신청을 복제하면 승인 상태와 승인자는 가져오지 않고 새 신청으로 둡니다."""
+    """신청을 복제하면 승인 상태·승인자·반려 사유는 가져오지 않고 새 신청으로 둡니다."""
     if database.slug not in APPROVAL_SLUGS:
         return
-    for slug in ("approval_status", "approver"):
+    for slug in ("approval_status", "approver", REJECT_REASON_SLUG):
         if slug in values:
             values[slug] = None
 
@@ -171,7 +180,14 @@ def _manager_write(
                 values["approver"] = [approver]
     decided = incoming.status in {APPROVED, REJECTED} and incoming.status != stored.status
     if decided and record is not None:
-        _notify_requester(user, workspace_id, record, incoming, APPROVAL_LABELS[database.slug])
+        _notify_requester(
+            user,
+            workspace_id,
+            record,
+            incoming,
+            APPROVAL_LABELS[database.slug],
+            incoming_reason(record, values),
+        )
 
 
 def _has_property(database: Database, slug: str) -> bool:
@@ -243,7 +259,14 @@ def _notify_managers(user, workspace_id: int, record: Record, label: str) -> Non
             continue
 
 
-def _notify_requester(user, workspace_id: int, record: Record, state: ApprovalState, label: str) -> None:
+def _notify_requester(
+    user,
+    workspace_id: int,
+    record: Record,
+    state: ApprovalState,
+    label: str,
+    reason: str = "",
+) -> None:
     if len(state.employee_ids) != 1:
         return
     try:
@@ -257,8 +280,10 @@ def _notify_requester(user, workspace_id: int, record: Record, state: ApprovalSt
     target = linked_user(employee)
     if target is None or target.id == user.id:
         return
-    message = f"{label}이 {state.status}되었습니다. ({record.title})"
+    message = with_reason(f"{label}이 {state.status}되었습니다. ({record.title})", state.status, reason)
     metadata = {**_metadata("approval_decision", workspace_id, record), "decision": state.status}
+    if state.status == REJECTED and reason:
+        metadata["reason"] = reason
     try:
         make_notification_sync(target, message, metadata)
     except Exception:

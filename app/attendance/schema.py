@@ -19,6 +19,7 @@ class AttendanceStatusSchema(Schema):
     overtime_minutes: Optional[int] = Field(None, description="신청한 야근 시간(분). 없으면 null")
     overtime_reason: Optional[str] = Field(None, description="야근 사유")
     overtime_status: Optional[str] = Field(None, description="대기, 승인, 반려. 없으면 null")
+    overtime_reject_reason: Optional[str] = Field(None, description="야근 반려 사유. 없으면 null")
     employee_id: int = Field(description="임직원 레코드 id")
     employee_title: str = Field(description="임직원 이름")
 
@@ -33,3 +34,4 @@ class OvertimeDecisionSchema(Schema):
     workspace_id: int = Field(description="워크스페이스 id")
     record_id: int = Field(description="근무 기록 id")
     decision: Literal["승인", "반려"] = Field(description="승인 또는 반려")
+    reason: str = Field("", max_length=500, description="반려 사유. 선택이고 반려할 때만 저장합니다")

@@ -40,7 +40,7 @@ applyTo: "**"
 | [workspace_frontend.md](../docs/workspace_frontend.md) | KOC 워크스페이스 데이터베이스·레코드·조회 계약 |
 | [koc_pages_frontend.md](../docs/koc_pages_frontend.md) | 기본 페이지 묶음, CSV 데이터베이스 속성, 통합관리대장 |
 | [workspace_page_frontend.md](../docs/workspace_page_frontend.md) | 페이지 아이콘, 서식 블록, 댓글, 활동, 보기, 템플릿, 휴지통 |
-| [workspace_members_frontend.md](../docs/workspace_members_frontend.md) | 관리자 유저 등록, 워크스페이스 멤버 등록·역할·제외 |
+| [workspace_members_frontend.md](../docs/workspace_members_frontend.md) | 관리자 유저 등록, 워크스페이스 멤버 등록·역할·제외, 내보내기와 퇴사 처리 구분 |
 | [workspace_realtime_frontend.md](../docs/workspace_realtime_frontend.md) | 워크스페이스 WebSocket 변경 알림 |
 | [workspace_collab_frontend.md](../docs/workspace_collab_frontend.md) | 문서방 블록 동기화와 커서 |
 | [workspace_block_sync_frontend.md](../docs/workspace_block_sync_frontend.md) | 문서·레코드 본문 통째 저장, `base_seq` 충돌, 개정 간격 |
@@ -52,7 +52,7 @@ applyTo: "**"
 | [mail_frontend.md](../docs/mail_frontend.md) | Daum·Naver 메일 계정, IMAP 조회, SMTP 발송, 에이전트·MCP |
 | [estimate_frontend.md](../docs/estimate_frontend.md) | 견적서 초안, 미리보기, PDF, 선택 메일 |
 | [attendance_frontend.md](../docs/attendance_frontend.md) | 출근·퇴근 버튼, 오늘 상태, 야근 신청·관리자 승인 |
-| [employee_frontend.md](../docs/employee_frontend.md) | 임직원 재직·휴직·퇴사, 퇴사 시 로그인 차단, 퇴사·복직 API |
-| [leave_frontend.md](../docs/leave_frontend.md) | 연차 총·잔여 계산, 입사일·회계연도 기준, 휴가 신청·승인, 대표 추가 부여 |
+| [employee_frontend.md](../docs/employee_frontend.md) | 임직원 재직·휴직·퇴사, 퇴사 시 로그인 차단·정지 계정 로그인 안내, 퇴사·복직 API |
+| [leave_frontend.md](../docs/leave_frontend.md) | 연차 총·잔여 계산, 입사일·회계연도 기준, 사용일수 미리보기, 오전·오후 반차, 휴가 신청·승인, 대표 추가 부여 |
 | [dashboard_frontend.md](../docs/dashboard_frontend.md) | 홈 대시보드: 출근·휴가 인원, 확인이 필요한 항목, 최근 활동, 메일 요약·긴급 메일, 임직원 연차 |
-| [approval_frontend.md](../docs/approval_frontend.md) | 출장·지출·구매 신청, 결재 대기 목록, 승인·반려(휴가·야근 포함) |
+| [approval_frontend.md](../docs/approval_frontend.md) | 출장·지출·구매 신청, 결재 대기 목록, 승인·반려(휴가·야근 포함), 반려 사유 |

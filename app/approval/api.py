@@ -49,6 +49,7 @@ async def decide_api(request, payload: ApprovalDecisionSchema):
         payload.record_id,
         payload.decision,
         activity_source(request),
+        payload.reason,
     )
 
 

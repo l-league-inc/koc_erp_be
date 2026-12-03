@@ -14,6 +14,7 @@ from leave.schema import (
     LeaveGrantSchema,
     LeavePolicySchema,
     LeavePolicyUpdateSchema,
+    LeavePreviewSchema,
     LeaveRequestSchema,
     LeaveResultSchema,
 )
@@ -51,11 +52,33 @@ async def balances_api(request, workspace_id: int, as_of: Optional[date] = None)
     return await sync_to_async(service.all_balances)(request.auth, workspace_id, as_of)
 
 
+@router.get(
+    "/preview",
+    summary="[C] 휴가 사용일수 미리보기",
+    description=(
+        "본인 휴가를 신청하기 전에 사용일수와 신청 뒤 남는 일수를 계산합니다. 저장하지 않습니다. "
+        "기간·유형 오류는 신청과 같은 400이고, 잔여가 모자라면 can_request=false와 message로 알려 줍니다."
+    ),
+    response=LeavePreviewSchema,
+    auth=jwt_auth,
+)
+async def preview_api(
+    request,
+    workspace_id: int,
+    leave_type: str,
+    start_date: date,
+    end_date: Optional[date] = None,
+):
+    return await sync_to_async(service.preview_leave)(
+        request.auth, workspace_id, leave_type, start_date, end_date
+    )
+
+
 @router.post(
     "/request",
     summary="[C] 휴가 신청",
     description=(
-        "본인 휴가를 대기 상태로 신청합니다. 연차는 평일 수, 반차는 0.5일로 서버가 계산합니다. "
+        "본인 휴가를 대기 상태로 신청합니다. 연차는 평일 수, 오전반차·오후반차는 0.5일로 서버가 계산합니다. "
         "연차·반차가 신청 가능 일수(잔여 − 대기)를 넘으면 409입니다."
     ),
     response=LeaveResultSchema,
@@ -87,6 +110,7 @@ async def decide_api(request, payload: LeaveDecisionSchema):
         payload.record_id,
         payload.decision,
         activity_source(request),
+        payload.reason,
     )
 
 

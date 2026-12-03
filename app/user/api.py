@@ -23,6 +23,7 @@ from notification.models import Notification
 from verification.models import PhonenumberVerification
 
 from user import response, schema, utils
+from user.login_guard import BLOCKED_STATUS_CODE, ablocked_login_message, blocked_reason
 from user.email_util import (
     send_password_reset_email,
     # send_find_username_email,
@@ -129,7 +130,13 @@ async def login_api(request, data: schema.UserLoginSchema):
     user = await aauthenticate(request, email=data.email, password=data.password)
 
     if not user:
+        blocked = await ablocked_login_message(data.email, data.password)
+        if blocked:
+            raise HttpError(BLOCKED_STATUS_CODE, blocked)
         raise HttpError(404, "이메일 또는 비밀번호가 일치하지 않습니다.")
+    blocked = blocked_reason(user)
+    if blocked:
+        raise HttpError(BLOCKED_STATUS_CODE, blocked)
 
     user.last_login = timezone.make_aware(timezone.now())
     await user.asave()

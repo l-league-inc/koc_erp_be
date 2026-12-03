@@ -1040,7 +1040,8 @@ async def update_member_api(
     summary="[A] 워크스페이스 멤버 제외",
     description=(
         "멤버를 워크스페이스에서 내보냅니다. 계정은 그대로입니다. "
-        "admin/owner를 내보내는 일은 owner만 할 수 있고, 마지막 owner는 내보낼 수 없습니다."
+        "admin/owner를 내보내는 일은 owner만 할 수 있고, 마지막 owner는 내보낼 수 없습니다. "
+        "사내 이메일로 연결된 임직원이 퇴사 상태가 아니면 409입니다. 임직원은 퇴사 처리를 쓰세요."
     ),
     response={204: None},
     auth=jwt_auth,

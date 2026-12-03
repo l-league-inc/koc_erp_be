@@ -82,4 +82,5 @@ async def decide_overtime_api(request, payload: OvertimeDecisionSchema):
         payload.record_id,
         payload.decision,
         activity_source(request),
+        payload.reason,
     )

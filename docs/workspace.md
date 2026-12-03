@@ -147,7 +147,7 @@ kind: read 조회, write 본인 범위 추가·수정, decide 관리자 결정(d
 | `page_create`, `page_block_create` | `POST /{workspace_id}/page`, `/page/{page_id}/block` | write | 기존 블록은 바꾸지 않음 |
 | `dashboard_summary`, `dashboard_activity`, `dashboard_leave` | `GET /api/v1/dashboard/...` | read | `/dashboard/mail` 제외 |
 | `attendance_today`, `attendance_clock_in`, `attendance_clock_out`, `overtime_request` | `/api/v1/attendance/...` | read·write | 본인, 시각은 서버 |
-| `leave_balance`, `leave_balances`, `leave_policy`, `leave_grants` | `GET /api/v1/leave/...` | read | `leave_balances`는 관리자 |
+| `leave_balance`, `leave_balances`, `leave_preview`, `leave_policy`, `leave_grants` | `GET /api/v1/leave/...` | read | `leave_balances`는 관리자 |
 | `leave_request` | `POST /api/v1/leave/request` | write | 본인, 대기 |
 | `trip_request`, `expense_request`, `purchase_request` | `POST /api/v1/approval/trip`, `/expense`, `/purchase` | write | 본인, 대기 |
 | `approval_pending` | `GET /api/v1/approval/pending` | read | 관리자 전체, 멤버 본인 |

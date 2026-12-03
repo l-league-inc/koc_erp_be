@@ -18,7 +18,14 @@ from django.db import transaction
 from django.utils import timezone
 from ninja.errors import HttpError
 
-from approval.guard import EXPENSE_SLUG, PURCHASE_SLUG, TRIP_SLUG, requester_slug
+from approval.guard import (
+    EXPENSE_SLUG,
+    PURCHASE_SLUG,
+    TRIP_SLUG,
+    ensure_approval_properties,
+    requester_slug,
+)
+from approval.reasons import OVERTIME_REJECT_REASON_SLUG, REJECT_REASON_SLUG, decision_values
 from attendance.guard import _self_employee_id
 from leave.balance import LEAVE_SLUG, REJECTED, WAITING
 from leave.guard import _safe_ids
@@ -37,6 +44,7 @@ class Kind:
     status_slug: str
     summary_slugs: tuple[str, ...]
     requester: str = "employee"
+    reason_slug: str = REJECT_REASON_SLUG
 
 
 KINDS: dict[str, Kind] = {
@@ -53,6 +61,7 @@ KINDS: dict[str, Kind] = {
         "attendance",
         "overtime_status",
         ("work_date", "check_in", "check_out", "overtime_minutes", "overtime_reason"),
+        reason_slug=OVERTIME_REJECT_REASON_SLUG,
     ),
     "expense": Kind(
         "expense",
@@ -102,6 +111,7 @@ def decide(
     record_id: int,
     decision: str,
     source: str = RecordActivity.Source.USER,
+    reason: str = "",
 ) -> dict[str, Any]:
     kind = _kind(kind_key)
     if not is_manager(user, workspace_id):
@@ -115,26 +125,37 @@ def decide(
     if kind.key == "leave":
         from leave.service import decide_leave
 
-        decide_leave(user, workspace_id, record_id, decision, source)
+        decide_leave(user, workspace_id, record_id, decision, source, reason)
     elif kind.key == "overtime":
         from attendance.service import decide_overtime
 
         with transaction.atomic():
             _lock_waiting(database, kind, record_id)
-            decide_overtime(user, workspace_id, record_id, decision, source)
+            decide_overtime(user, workspace_id, record_id, decision, source, reason)
     else:
+        ensure_approval_properties(database)
         with transaction.atomic():
             record = _lock_waiting(database, kind, record_id)
+            values: dict[str, Any] = {kind.status_slug: decision}
+            values.update(decision_values(record, decision, reason))
             update_record(
                 user,
                 record.id,
-                {"values": {kind.status_slug: decision}},
+                {"values": values},
                 source,
                 manager_decision=True,
             )
     record = Record.objects.get(id=record_id)
-    status = str(export_values(record).get(kind.status_slug) or "")
-    return {"kind": kind.key, "record_id": record.id, "title": record.title, "status": status}
+    exported = export_values(record)
+    status = str(exported.get(kind.status_slug) or "")
+    reject_reason = str(exported.get(kind.reason_slug) or "").strip()
+    return {
+        "kind": kind.key,
+        "record_id": record.id,
+        "title": record.title,
+        "status": status,
+        "reject_reason": reject_reason,
+    }
 
 
 def _kind(key: str) -> Kind:

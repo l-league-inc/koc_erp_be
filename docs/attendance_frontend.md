@@ -16,7 +16,7 @@ audience: frontend
 3. 출근은 `POST /api/v1/attendance/clock-in`에 `workspace_id`만 보냅니다. 응답 `check_in`이 저장된 출근시각입니다.
 4. 퇴근은 `POST /api/v1/attendance/clock-out`에 `workspace_id`만 보냅니다. 응답 `check_out`이 저장된 퇴근시각입니다.
 5. 출근한 뒤에만 야근을 신청합니다. `POST /api/v1/attendance/overtime`에 `workspace_id`, `minutes`, `reason`을 보냅니다. 응답 `overtime_status`는 `대기`입니다.
-6. 관리자 화면은 `overtime_status`가 `대기`인 행에 승인·반려 버튼을 둡니다. `POST /api/v1/attendance/overtime/decide`에 `workspace_id`, `record_id`, `decision`(`승인` 또는 `반려`)을 보냅니다.
+6. 관리자 화면은 `overtime_status`가 `대기`인 행에 승인·반려 버튼을 둡니다. `POST /api/v1/attendance/overtime/decide`에 `workspace_id`, `record_id`, `decision`(`승인` 또는 `반려`)과 선택 `reason`(반려 사유)을 보냅니다.
 7. `승인`이면 그 분을 야근 시간으로 보여 줍니다. `대기`와 `반려`는 야근 시간에 넣지 않습니다.
 8. 409는 이미 출근했거나 이미 퇴근한 경우입니다. 문구를 보여 주고 `GET /today`로 버튼을 다시 맞춥니다.
 9. 400은 임직원을 한 명으로 정하지 못했거나, 오늘 출근 없이 퇴근·야근을 했거나, 근무 기록이 없는 경우입니다.
@@ -53,8 +53,10 @@ audience: frontend
 ### 야근 승인
 
 ```json
-{ "workspace_id": 1, "record_id": 10, "decision": "승인" }
+{ "workspace_id": 1, "record_id": 10, "decision": "반려", "reason": "사전 협의가 없었습니다." }
 ```
+
+`reason`은 선택이고 500자 이하입니다. 반려할 때만 `overtime_reject_reason`(야근반려사유) 칸에 저장하고, 승인하면 비웁니다. 멤버가 이 칸을 바꾸면 403 `반려 사유는 관리자만 적을 수 있습니다.`입니다.
 
 `decision`은 `승인` 또는 `반려`입니다. 멤버가 호출하면 403 `관리자만 야근을 승인할 수 있습니다.` 신청 분이 없으면 400 `야근 신청이 없습니다.` 승인하면 가능하면 `confirmed_by`에 승인한 관리자의 임직원 행을 넣습니다.
 
@@ -73,6 +75,7 @@ audience: frontend
   "overtime_minutes": 120,
   "overtime_reason": "납품 마감",
   "overtime_status": "대기",
+  "overtime_reject_reason": null,
   "employee_id": 3,
   "employee_title": "김근무"
 }
@@ -84,6 +87,7 @@ audience: frontend
 - `check_in`, `check_out`: `YYYY-MM-DDTHH:MM:SS`. 없으면 `null`
 - `overtime_minutes`: 신청한 분. 없으면 `null`. `승인`일 때만 야근 시간으로 셉니다.
 - `overtime_status`: `대기`, `승인`, `반려`. 신청이 없으면 `null`
+- `overtime_reject_reason`: 반려 사유. 없으면 `null`. `반려`일 때 함께 보여 주세요.
 - 제목은 `{임직원 이름} 출근`입니다.
 
 ### 알림

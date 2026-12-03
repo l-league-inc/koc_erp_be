@@ -1,5 +1,6 @@
 from datetime import datetime
 from unittest.mock import patch
+from urllib.parse import urlencode
 
 from asgiref.sync import sync_to_async
 from django.conf import settings
@@ -189,6 +190,102 @@ class LeaveApiTests(TestCase):
         half = await self._request("반차", "2026-12-04")
         self.assertEqual(half.status_code, 200, half.json())
         self.assertEqual(float(half.json()["leave"]["days"]), 0.5)
+
+    async def test_morning_and_afternoon_half_days_count_half_each(self):
+        # 표에는 예전 '반차'만 있어도 신청할 때 오전반차·오후반차 선택지가 붙습니다.
+        morning = await self._request("오전반차", "2026-12-01")
+        self.assertEqual(morning.status_code, 200, morning.json())
+        self.assertEqual(morning.json()["leave"]["leave_type"], "오전반차")
+        self.assertEqual(float(morning.json()["leave"]["days"]), 0.5)
+        self.assertIn("오전반차", morning.json()["leave"]["title"])
+
+        afternoon = await self._request("오후반차", "2026-12-02")
+        self.assertEqual(afternoon.status_code, 200, afternoon.json())
+        self.assertEqual(float(afternoon.json()["balance"]["pending_days"]), 1)
+
+        legacy = await self._request("반차", "2026-12-03")
+        self.assertEqual(legacy.status_code, 200, legacy.json())
+        self.assertEqual(float(legacy.json()["balance"]["pending_days"]), 1.5)
+
+        two_days = await self._request("오후반차", "2026-12-07", "2026-12-08")
+        self.assertEqual(two_days.status_code, 400)
+        self.assertEqual(two_days.json()["detail"], "반차는 하루만 신청할 수 있습니다.")
+
+        names = {
+            option["name"]
+            for option in (
+                await sync_to_async(lambda: self.leave.properties.get(slug="leave_type").config)()
+            )["options"]
+        }
+        self.assertTrue({"연차", "오전반차", "오후반차", "반차"} <= names)
+
+    async def _preview(self, leave_type: str, start: str, end: str | None = None, user=None):
+        params = {"workspace_id": self.workspace.id, "leave_type": leave_type, "start_date": start}
+        if end:
+            params["end_date"] = end
+        return await self.client.get(f"/preview?{urlencode(params)}", headers=self.headers(user))
+
+    async def test_preview_counts_days_without_saving(self):
+        await sync_to_async(update_record)(
+            self.owner,
+            self.member_row["id"],
+            {"values": {"hired_on": "2026-09-01"}},
+            RecordActivity.Source.USER,
+        )
+        # 2026-12-01 기준 월 만근 3일. 12/1(화)~12/3(목)은 평일 3일
+        fits = await self._preview("연차", "2026-12-01", "2026-12-03")
+        self.assertEqual(fits.status_code, 200, fits.json())
+        body = fits.json()
+        self.assertEqual(body["days"], 3)
+        self.assertTrue(body["deductible"])
+        self.assertEqual(body["end_date"], "2026-12-03")
+        self.assertEqual(body["balance"]["available_days"], 3)
+        self.assertEqual(body["available_after"], 0)
+        self.assertTrue(body["can_request"])
+        self.assertEqual(body["message"], "")
+
+        # 주말을 끼면 평일만 셉니다. 12/4(금)~12/7(월)은 2일
+        weekend = await self._preview("연차", "2026-12-04", "2026-12-07")
+        self.assertEqual(weekend.json()["days"], 2)
+
+        too_many = await self._preview("연차", "2026-12-01", "2026-12-04")
+        self.assertEqual(too_many.status_code, 200)
+        self.assertFalse(too_many.json()["can_request"])
+        self.assertEqual(too_many.json()["available_after"], -1)
+        self.assertEqual(
+            too_many.json()["message"], "남은 연차가 부족합니다. 신청 가능 3일, 신청 4일입니다."
+        )
+
+        half = await self._preview("오전반차", "2026-12-01")
+        self.assertEqual(half.json()["days"], 0.5)
+        self.assertEqual(half.json()["available_after"], 2.5)
+
+        sick = await self._preview("병가", "2026-12-01", "2026-12-02")
+        self.assertEqual(sick.status_code, 200, sick.json())
+        self.assertFalse(sick.json()["deductible"])
+        self.assertIsNone(sick.json()["balance"])
+        self.assertIsNone(sick.json()["available_after"])
+        self.assertTrue(sick.json()["can_request"])
+
+        self.assertFalse(
+            await sync_to_async(self.leave.records.exists)()
+        )
+
+    async def test_preview_rejects_bad_ranges_and_unknown_types(self):
+        backwards = await self._preview("연차", "2026-12-03", "2026-12-01")
+        self.assertEqual(backwards.status_code, 400)
+        self.assertEqual(backwards.json()["detail"], "휴가 종료일은 시작일보다 빠를 수 없습니다.")
+
+        weekend = await self._preview("연차", "2026-12-05", "2026-12-06")
+        self.assertEqual(weekend.status_code, 400)
+        self.assertEqual(weekend.json()["detail"], "휴가 기간에 평일이 없습니다.")
+
+        half = await self._preview("오후반차", "2026-12-01", "2026-12-02")
+        self.assertEqual(half.status_code, 400)
+
+        unknown = await self._preview("안식년", "2026-12-01")
+        self.assertEqual(unknown.status_code, 400)
+        self.assertEqual(unknown.json()["detail"], "휴가유형에 없는 값입니다.")
 
     async def test_table_writes_follow_the_same_rules(self):
         with self.assertRaises(HttpError) as self_approved:

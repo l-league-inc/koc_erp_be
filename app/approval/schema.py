@@ -35,6 +35,7 @@ class ApprovalDecisionSchema(Schema):
     kind: ApprovalKind = Field(description="leave, overtime, expense, purchase, trip")
     record_id: int = Field(description="결재 대기 목록의 record_id")
     decision: Literal["승인", "반려"] = Field(description="승인 또는 반려")
+    reason: str = Field("", max_length=500, description="반려 사유. 선택이고 반려할 때만 저장합니다")
 
 
 class ApprovalDecisionResultSchema(Schema):
@@ -42,6 +43,7 @@ class ApprovalDecisionResultSchema(Schema):
     record_id: int
     title: str = Field(description="레코드 제목")
     status: str = Field(description="저장된 상태(승인 또는 반려)")
+    reject_reason: str = Field("", description="저장된 반려 사유. 없으면 빈 문자열")
 
 
 class TripRequestSchema(Schema):

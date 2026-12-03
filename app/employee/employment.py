@@ -10,7 +10,7 @@
 """
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Iterable
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
@@ -36,6 +36,19 @@ STATUS_OPTIONS: tuple[dict[str, str], ...] = (
 )
 
 _MANAGER_ROLES = {WorkspaceMember.Role.OWNER, WorkspaceMember.Role.ADMIN}
+
+
+@dataclass(frozen=True)
+class EmployeeLink:
+    """워크스페이스 멤버 계정과 이메일로 연결된 임직원 행입니다."""
+
+    record_id: int
+    status: str | None
+
+    @property
+    def is_employed(self) -> bool:
+        """퇴사가 아니면 재직 중으로 봅니다. 재직상태가 비어 있어도 마찬가지입니다."""
+        return self.status != RESIGNED
 
 
 @dataclass(frozen=True)
@@ -138,6 +151,42 @@ def apply_employment_change(change: EmploymentChange | None) -> None:
         if has_left_on:
             apply_values(record, {LEFT_ON_SLUG: None})
         _reactivate_account(record)
+
+
+def employee_links(workspace_id: int, emails: Iterable[str]) -> dict[str, EmployeeLink]:
+    """계정 이메일(소문자)마다 연결된 임직원 행과 재직상태입니다.
+
+    임직원 명부의 사내 이메일과 대소문자 없이 같은 행을 찾습니다. 같은 이메일 행이 여럿이면
+    어느 쪽인지 알 수 없으므로 결과에서 뺍니다. 명부가 없거나 맞는 행이 없으면 빈 dict입니다.
+    """
+    wanted = {str(email or "").strip().lower() for email in emails}
+    wanted.discard("")
+    if not wanted:
+        return {}
+    database = Database.objects.filter(workspace_id=workspace_id, slug=EMPLOYEES_SLUG).first()
+    if database is None:
+        return {}
+    matches: dict[str, list[int]] = {}
+    rows = PropertyValue.objects.filter(
+        property__database=database,
+        property__slug=EMAIL_SLUG,
+        record__deleted_at__isnull=True,
+    ).values_list("record_id", "text_value")
+    for record_id, text in rows:
+        email = str(text or "").strip().lower()
+        if email in wanted:
+            matches.setdefault(email, []).append(record_id)
+    single = {email: ids[0] for email, ids in matches.items() if len(ids) == 1}
+    statuses = dict(
+        PropertyValue.objects.filter(
+            record_id__in=single.values(),
+            property__slug=STATUS_SLUG,
+        ).values_list("record_id", "text_value")
+    )
+    return {
+        email: EmployeeLink(record_id=record_id, status=statuses.get(record_id) or None)
+        for email, record_id in single.items()
+    }
 
 
 def linked_user(record: Record):

@@ -2,7 +2,7 @@ from typing import Any, Optional
 
 from ninja import Field, ModelSchema, Schema
 
-from workspace.models import Property
+from workspace.models import WORKSPACE_INFO_FIELDS, Property, Workspace
 
 
 class WorkspaceCreateSchema(Schema):
@@ -10,9 +10,13 @@ class WorkspaceCreateSchema(Schema):
     slug: str
 
 
-class WorkspaceUpdateSchema(Schema):
-    name: Optional[str] = None
-    slug: Optional[str] = None
+class WorkspaceUpdateSchema(ModelSchema):
+    """보낸 키만 바꿉니다. 기본정보 칸은 빈 문자열을 보내면 비웁니다."""
+
+    class Meta:
+        model = Workspace
+        fields = ["name", "slug", *WORKSPACE_INFO_FIELDS]
+        fields_optional = "__all__"
 
 
 class WorkspaceMemberCreateSchema(Schema):

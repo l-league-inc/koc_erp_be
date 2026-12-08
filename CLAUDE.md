@@ -37,7 +37,7 @@ applyTo: "**"
 | [api-design.md](../docs/api-design.md) | 라우터 등록, 인증, 페이지네이션, 에러 응답, 파일 업로드 |
 | [workspace.md](../docs/workspace.md) | Notion형 워크스페이스 모델, 권한, MCP 도구·권한 원칙, Hermes |
 | [claude_code_plugin.md](../docs/claude_code_plugin.md) | Claude Code·Desktop 플러그인 설치, 업무 스킬, 루프백·claude.ai OAuth, DCR, refresh 회전 |
-| [workspace_frontend.md](../docs/workspace_frontend.md) | KOC 워크스페이스 데이터베이스·레코드·조회 계약 |
+| [workspace_frontend.md](../docs/workspace_frontend.md) | KOC 워크스페이스 기본정보(세금계산서 칸)·데이터베이스·레코드·조회 계약 |
 | [koc_pages_frontend.md](../docs/koc_pages_frontend.md) | 기본 페이지 묶음, CSV 데이터베이스 속성, 통합관리대장 |
 | [workspace_page_frontend.md](../docs/workspace_page_frontend.md) | 페이지 아이콘, 서식 블록, 댓글, 활동, 보기, 템플릿, 휴지통 |
 | [workspace_members_frontend.md](../docs/workspace_members_frontend.md) | 관리자 유저 등록, 워크스페이스 멤버 등록·역할·제외, 내보내기와 퇴사 처리 구분 |

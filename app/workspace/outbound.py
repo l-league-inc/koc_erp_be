@@ -1,16 +1,17 @@
 from datetime import datetime
 from typing import Any, Optional
 
-from ninja import Field, Schema
+from ninja import Field, ModelSchema, Schema
+
+from workspace.models import WORKSPACE_INFO_FIELDS, Workspace
 
 
-class WorkspaceResponseSchema(Schema):
-    id: int
-    name: str
-    slug: str
-    role: str
-    created_at: datetime
-    updated_at: datetime
+class WorkspaceResponseSchema(ModelSchema):
+    role: str = Field(description="호출자의 역할 (owner, admin, member)")
+
+    class Meta:
+        model = Workspace
+        fields = ["id", "name", "slug", *WORKSPACE_INFO_FIELDS, "created_at", "updated_at"]
 
 
 class WorkspaceMemberResponseSchema(Schema):

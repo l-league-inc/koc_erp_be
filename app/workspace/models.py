@@ -3,12 +3,40 @@ from django.db import models
 
 from common.models import CommonModel
 
+# 세금계산서에 적는 회사 기본정보 칸입니다. 전화번호와 비고는 세금계산서 밖의 추가 칸입니다.
+WORKSPACE_INFO_FIELDS: list[str] = [
+    "business_number",
+    "representative_name",
+    "address",
+    "business_type",
+    "business_item",
+    "representative_email",
+    "manager_email",
+    "phone",
+    "memo",
+]
+
 
 class Workspace(CommonModel):
     """회사 단위 Notion형 워크스페이스입니다."""
 
     name = models.CharField(max_length=100, help_text="이름")
     slug = models.SlugField(max_length=50, help_text="슬러그")
+    business_number = models.CharField(
+        max_length=12, blank=True, default="", help_text="사업자등록번호 (000-00-00000)"
+    )
+    representative_name = models.CharField(
+        max_length=50, blank=True, default="", help_text="대표자명"
+    )
+    address = models.CharField(max_length=255, blank=True, default="", help_text="주소")
+    business_type = models.CharField(max_length=100, blank=True, default="", help_text="업태")
+    business_item = models.CharField(max_length=100, blank=True, default="", help_text="종목")
+    representative_email = models.EmailField(
+        blank=True, default="", help_text="대표 이메일"
+    )
+    manager_email = models.EmailField(blank=True, default="", help_text="담당자 이메일")
+    phone = models.CharField(max_length=20, blank=True, default="", help_text="전화번호")
+    memo = models.TextField(blank=True, default="", help_text="비고")
 
     class Meta:
         constraints = [

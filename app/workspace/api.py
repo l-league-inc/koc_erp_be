@@ -1070,7 +1070,10 @@ async def get_workspace_api(request, workspace_id: int):
 @router.patch(
     "/{workspace_id}",
     summary="[C] 워크스페이스 수정",
-    description="워크스페이스 이름과 슬러그를 수정합니다.",
+    description=(
+        "워크스페이스 이름, 슬러그, 기본정보(사업자등록번호, 대표자명, 주소, 업태, 종목, "
+        "대표·담당자 이메일, 전화번호, 비고)를 수정합니다. 보낸 키만 바꾸고 owner와 admin만 쓸 수 있습니다."
+    ),
     response=WorkspaceResponseSchema,
     auth=jwt_auth,
 )

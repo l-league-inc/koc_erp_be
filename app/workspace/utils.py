@@ -10,7 +10,9 @@ from django.utils.dateparse import parse_date, parse_datetime
 from ninja.errors import HttpError
 
 from workspace.events import publish_collab_event, publish_workspace_event
+from workspace.info import apply_workspace_info
 from workspace.models import (
+    WORKSPACE_INFO_FIELDS,
     Block,
     Database,
     DatabaseTemplate,
@@ -207,6 +209,7 @@ def serialize_workspace(workspace: Workspace, role: str) -> dict[str, Any]:
         "id": workspace.id,
         "name": workspace.name,
         "slug": workspace.slug,
+        **{field: getattr(workspace, field) for field in WORKSPACE_INFO_FIELDS},
         "role": role,
         "created_at": workspace.created_at,
         "updated_at": workspace.updated_at,
@@ -1411,6 +1414,7 @@ def update_workspace(user, workspace_id: int, data: dict[str, Any]) -> dict[str,
         workspace.name = cleaned
     if "slug" in data and data["slug"] is not None:
         workspace.slug = validate_slug(str(data["slug"]))
+    apply_workspace_info(workspace, data)
 
     def _save():
         workspace.save()

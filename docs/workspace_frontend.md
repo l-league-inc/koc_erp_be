@@ -40,7 +40,7 @@ KOC 워크스페이스의 업무 데이터는 `api/v1/workspace`에 있습니다
 
 ## 워크스페이스
 
-`GET /` 목록. 항목은 `id`, `name`, `slug`, `role`(`owner`/`admin`/`member`), `created_at`, `updated_at`.
+`GET /` 목록. 항목은 `id`, `name`, `slug`, 아래 기본정보 9칸, `role`(`owner`/`admin`/`member`), `created_at`, `updated_at`.
 
 `POST /` 생성. 201. 호출자가 소유자가 됩니다.
 
@@ -48,9 +48,43 @@ KOC 워크스페이스의 업무 데이터는 `api/v1/workspace`에 있습니다
 {"name": "KOC", "slug": "koc"}
 ```
 
-`GET /{workspace_id}` 상세. 목록 항목과 같은 필드입니다.
+`GET /{workspace_id}` 상세. 목록 항목과 같은 필드입니다. 멤버라면 누구나 볼 수 있습니다.
 
-`PATCH /{workspace_id}` 이름 또는 슬러그. 보낸 키만 바꿉니다.
+`PATCH /{workspace_id}` 이름, 슬러그, 기본정보. `owner`와 `admin`만 쓸 수 있고 `member`는 403입니다. 보낸 키만 바꿉니다. 응답은 상세와 같습니다.
+
+### 기본정보
+
+세금계산서에 적는 회사 정보입니다. 전화번호와 비고는 세금계산서에 없는 추가 칸입니다. 처음에는 모두 빈 문자열입니다.
+
+| 키 | 화면 | 규칙 |
+|----|------|------|
+| `business_number` | 사업자등록번호 | 숫자 10자리. 하이픈은 있어도 없어도 되고 저장은 `000-00-00000`. 국세청 검증번호가 맞지 않으면 400 |
+| `representative_name` | 대표자명 | 50자 이하 |
+| `address` | 주소 | 255자 이하 |
+| `business_type` | 업태 | 100자 이하 |
+| `business_item` | 종목 | 100자 이하 |
+| `representative_email` | 대표 이메일 | 이메일 형식 |
+| `manager_email` | 담당자 이메일 | 이메일 형식 |
+| `phone` | 전화번호 | 숫자, `-`, `+`, 괄호, 공백. 숫자 8~15자리. 20자 이하 |
+| `memo` | 비고 | 제한 없음 |
+
+앞뒤 공백은 지우고 저장합니다. 빈 문자열이나 `null`을 보내면 그 칸을 비웁니다. 형식이 틀리면 400이고 `detail`에 칸 이름이 들어간 안내 문구가 옵니다. 길이 제한을 넘으면 스키마 단계에서 422가 날 수 있습니다. 한 칸이라도 틀리면 아무것도 저장하지 않습니다.
+
+```json
+{
+  "business_number": "1234567891",
+  "representative_name": "홍길동",
+  "address": "서울특별시 강남구 테헤란로 1",
+  "business_type": "제조업",
+  "business_item": "산업용 기계",
+  "representative_email": "ceo@example.com",
+  "manager_email": "tax@example.com",
+  "phone": "02-1234-5678",
+  "memo": "세금계산서는 담당자 이메일로 받습니다."
+}
+```
+
+응답의 `business_number`는 `"123-45-67891"`입니다.
 
 `DELETE /{workspace_id}` 소유자만.
 

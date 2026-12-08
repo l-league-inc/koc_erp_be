@@ -35,9 +35,9 @@ def _fake_complete(messages, tools, model=None):
                 "id": "call_1",
                 "name": "propose_create_record",
                 "arguments": {
-                    "database_slug": "hr",
+                    "database_slug": "daily",
                     "title": "출근",
-                    "values": {"status": "출근", "kind": "출근"},
+                    "values": {"status": "대기"},
                 },
             }
         ],
@@ -118,7 +118,7 @@ class AgentApiTests(TestCase):
         workspace_id = await self._workspace_id()
         created = await self.client.post(
             "/session",
-            json={"workspace_id": workspace_id, "database_slug": "hr"},
+            json={"workspace_id": workspace_id, "database_slug": "daily"},
             headers=self.headers(),
         )
         self.assertEqual(created.status_code, 201, created.json())
@@ -414,7 +414,7 @@ class AgentApiTests(TestCase):
         workspace_id = await self._workspace_id()
         created = await self.client.post(
             "/session",
-            json={"workspace_id": workspace_id, "database_slug": "hr"},
+            json={"workspace_id": workspace_id, "database_slug": "daily"},
             headers=self.headers(),
         )
         session_id = created.json()["id"]
@@ -682,6 +682,69 @@ class AgentApiTests(TestCase):
         self.assertEqual(
             await sync_to_async(Record.objects.filter(database_id=attendance.id).count)(),
             0,
+        )
+
+    async def test_ai_tools_skip_hidden_seed_databases(self):
+        workspace_id = await self._workspace_id()
+        created = await self.client.post(
+            "/session",
+            json={"workspace_id": workspace_id},
+            headers=self.headers(),
+        )
+        session = await sync_to_async(AgentSession.objects.get)(id=created.json()["id"])
+        listed = await sync_to_async(_dispatch)(session, self.user, "list_databases", {}, [])
+        slugs = {item["slug"] for item in listed}
+        self.assertIn("daily", slugs)
+        self.assertEqual(slugs & {"hr", "gov", "purchase", "sales", "docs"}, set())
+
+        for name, arguments in (
+            ("get_database_schema", {"database_slug": "hr"}),
+            ("query_records", {"database_slug": "sales"}),
+            ("propose_create_record", {"database_slug": "gov", "title": "과제"}),
+        ):
+            with self.assertRaises(HttpError) as caught:
+                await sync_to_async(_dispatch)(session, self.user, name, arguments, [])
+            self.assertEqual(caught.exception.status_code, 404, name)
+
+        hr = await sync_to_async(Database.objects.get)(workspace_id=workspace_id, slug="hr")
+        hidden_record = await sync_to_async(create_record)(
+            self.user, hr.id, {"title": "숨김 행"}, RecordActivity.Source.USER
+        )
+        with self.assertRaises(HttpError) as caught:
+            await sync_to_async(_dispatch)(
+                session,
+                self.user,
+                "propose_update_record",
+                {"record_id": hidden_record["id"], "title": "바꿈"},
+                [],
+            )
+        self.assertEqual(caught.exception.status_code, 404)
+        merged = await sync_to_async(_dispatch)(session, self.user, "query_records", {}, [])
+        self.assertNotIn("숨김 행", [item["title"] for item in merged["data"]])
+
+    async def test_confirm_still_applies_existing_hidden_draft(self):
+        workspace_id = await self._workspace_id()
+        created = await self.client.post(
+            "/session",
+            json={"workspace_id": workspace_id},
+            headers=self.headers(),
+        )
+        session_id = created.json()["id"]
+        action = await sync_to_async(ProposedAction.objects.create)(
+            session_id=session_id,
+            kind=ProposedAction.Kind.CREATE_RECORD,
+            payload={"database_slug": "hr", "title": "예전 초안", "values": {}, "blocks": []},
+        )
+        confirmed = await self.client.post(
+            f"/session/{session_id}/confirm",
+            json={"action_ids": [action.id]},
+            headers=self.headers(),
+        )
+        self.assertEqual(confirmed.status_code, 200, confirmed.json())
+        self.assertTrue(
+            await sync_to_async(
+                Record.objects.filter(title="예전 초안", database__slug="hr").exists
+            )()
         )
 
     async def test_scoped_session_can_read_related_databases(self):
@@ -1264,6 +1327,13 @@ class EstimateSkillFileTests(SimpleTestCase):
         self.assertIn("estimate", skills["quote"]["body"])
         names = [tool["function"]["name"] for tool in _TOOLS]
         self.assertIn("propose_create_estimate", names)
+
+    def test_schedule_skill_drafts_into_daily(self):
+        skills = {item["name"]: item for item in skillbook.load_bundled()}
+        body = skills["schedule"]["body"]
+        self.assertIn("`database_slug`는 `daily`", body)
+        self.assertIn("values.memo", body)
+        self.assertNotIn("`tasks`", body)
 
     def test_confirmed_payload_becomes_docx_without_stored_amounts(self):
         draft = draft_from_payload(example_payload())

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import email
 import imaplib
+import mimetypes
 import re
 import smtplib
 import ssl
+from collections.abc import Iterator
 from email.header import decode_header, make_header
-from email.message import EmailMessage
+from email.message import EmailMessage, Message
 from email.utils import parsedate_to_datetime
 from typing import Any
 
@@ -19,6 +21,16 @@ from mail.servers import MailServer
 _SNIPPET_LIMIT = 200
 _BODY_LIMIT = 20000
 _TIMEOUT = 30
+_PART_ID = re.compile(r"^[1-9][0-9]*(?:\.[1-9][0-9]*)*$")
+# EUC-KR로 선언했지만 확장 완성형(CP949) 글자를 담은 한국 메일이 많습니다.
+_CHARSET_ALIASES = {
+    "euc-kr": "cp949",
+    "euc_kr": "cp949",
+    "ks_c_5601-1987": "cp949",
+    "ks_c_5601": "cp949",
+    "x-windows-949": "cp949",
+    "windows-949": "cp949",
+}
 
 
 def _ssl_context() -> ssl.SSLContext:
@@ -34,6 +46,109 @@ def _decode_header_value(value: str | None) -> str:
         return value
 
 
+def _charset(part: Message) -> str:
+    raw = (part.get_content_charset() or "utf-8").strip().lower()
+    return _CHARSET_ALIASES.get(raw, raw)
+
+
+def _decode_text(part: Message) -> str:
+    """전송 인코딩(base64·QP)과 문자셋을 풀어 UTF-8 문자열로 돌려줍니다. 내용은 그대로 둡니다."""
+    payload = part.get_payload(decode=True) or b""
+    try:
+        return payload.decode(_charset(part), errors="replace")
+    except LookupError:
+        return payload.decode("utf-8", errors="replace")
+
+
+def _fix_raw_header(value: str) -> str:
+    """8비트 원문 헤더가 surrogateescape로 들어온 경우 UTF-8 또는 CP949로 다시 읽습니다."""
+    try:
+        value.encode("utf-8")
+        return value
+    except UnicodeEncodeError:
+        raw = value.encode("utf-8", errors="surrogateescape")
+    for charset in ("utf-8", "cp949"):
+        try:
+            return raw.decode(charset)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
+def _iter_leaves(msg: Message) -> Iterator[tuple[str, Message]]:
+    """IMAP 섹션 번호(1, 2.1 …)와 같은 part_id로 잎 파트를 돌려줍니다."""
+    if not msg.is_multipart():
+        yield "1", msg
+        return
+    yield from _walk_children(msg, "")
+
+
+def _walk_children(part: Message, prefix: str) -> Iterator[tuple[str, Message]]:
+    children = part.get_payload()
+    if not isinstance(children, list):
+        return
+    for index, child in enumerate(children, start=1):
+        part_id = f"{prefix}.{index}" if prefix else str(index)
+        if child.get_content_maintype() == "multipart":
+            yield from _walk_children(child, part_id)
+        else:
+            yield part_id, child
+
+
+def _part_bytes(part: Message) -> bytes:
+    if part.get_content_maintype() == "message" and part.is_multipart():
+        inner = part.get_payload()
+        return inner[0].as_bytes() if inner else b""
+    return part.get_payload(decode=True) or b""
+
+
+def _part_filename(part_id: str, part: Message) -> str:
+    raw = part.get_filename()
+    name = _fix_raw_header(_decode_header_value(raw)).strip() if raw else ""
+    if name:
+        return name
+    ctype = part.get_content_type()
+    extension = ".eml" if ctype == "message/rfc822" else (mimetypes.guess_extension(ctype) or "")
+    return f"part-{part_id}{extension}"
+
+
+def _content_id(part: Message) -> str | None:
+    raw = part.get("Content-ID")
+    if not raw:
+        return None
+    cleaned = str(raw).strip().strip("<>").strip()
+    return cleaned or None
+
+
+def _extract_parts(msg: Message) -> tuple[str, str, list[dict[str, Any]]]:
+    """화면용 원본 HTML, 원본 텍스트, 첨부 메타를 나눕니다. 자르거나 태그를 지우지 않습니다."""
+    html: str | None = None
+    text: str | None = None
+    attachments: list[dict[str, Any]] = []
+    for part_id, part in _iter_leaves(msg):
+        disposition = part.get_content_disposition()
+        ctype = part.get_content_type()
+        if disposition != "attachment":
+            if ctype == "text/html" and html is None:
+                html = _decode_text(part)
+                continue
+            if ctype == "text/plain" and text is None:
+                text = _decode_text(part)
+                continue
+        content_id = _content_id(part)
+        attachments.append(
+            {
+                "part_id": part_id,
+                "filename": _part_filename(part_id, part),
+                "content_type": ctype,
+                "size": len(_part_bytes(part)),
+                "inline": disposition == "inline" or (disposition is None and content_id is not None),
+                "content_id": content_id,
+            }
+        )
+    return html or "", text or "", attachments
+
+
 def _message_body(msg: email.message.Message) -> str:
     if msg.is_multipart():
         plain_parts: list[str] = []
@@ -43,12 +158,7 @@ def _message_body(msg: email.message.Message) -> str:
                 continue
             if part.get_content_disposition() == "attachment":
                 continue
-            charset = part.get_content_charset() or "utf-8"
-            payload = part.get_payload(decode=True) or b""
-            try:
-                text = payload.decode(charset, errors="replace")
-            except LookupError:
-                text = payload.decode("utf-8", errors="replace")
+            text = _decode_text(part)
             ctype = part.get_content_type()
             if ctype == "text/plain":
                 plain_parts.append(text)
@@ -60,12 +170,7 @@ def _message_body(msg: email.message.Message) -> str:
             stripped = re.sub(r"<[^>]+>", " ", "\n".join(html_parts))
             return re.sub(r"\s+", " ", stripped).strip()[:_BODY_LIMIT]
         return ""
-    charset = msg.get_content_charset() or "utf-8"
-    payload = msg.get_payload(decode=True) or b""
-    try:
-        text = payload.decode(charset, errors="replace")
-    except LookupError:
-        text = payload.decode("utf-8", errors="replace")
+    text = _decode_text(msg)
     if msg.get_content_type() == "text/html":
         stripped = re.sub(r"<[^>]+>", " ", text)
         return re.sub(r"\s+", " ", stripped).strip()[:_BODY_LIMIT]
@@ -301,14 +406,14 @@ def inbox_since(
             pass
 
 
-def get_message(
+def _fetch_raw(
     username: str,
     password: str,
     uid: str,
     server: MailServer,
-    *,
-    folder: str = "INBOX",
-) -> dict[str, Any]:
+    folder: str,
+) -> tuple[str, bytes]:
+    """메일 원문과 FLAGS 문자열을 읽기 전용으로 가져옵니다. 읽음 표시는 바꾸지 않습니다."""
     if not uid or not str(uid).isdigit():
         raise HttpError(400, "메일 uid가 올바르지 않습니다.")
     client = _imap_login(username, password, server)
@@ -327,36 +432,77 @@ def get_message(
                 if isinstance(meta, (bytes, bytearray)):
                     flags_blob += meta.decode("utf-8", errors="ignore")
                 if isinstance(part[1], (bytes, bytearray)):
-                    raw = part[1]
+                    raw = bytes(part[1])
             elif isinstance(part, (bytes, bytearray)):
                 flags_blob += part.decode("utf-8", errors="ignore")
         if not raw:
             raise HttpError(404, "메일을 찾을 수 없습니다.")
-        msg = email.message_from_bytes(raw)
-        flags = []
-        if "\\Seen" in flags_blob:
-            flags.append("seen")
-        if "\\Flagged" in flags_blob:
-            flags.append("flagged")
-        if "\\Seen" not in flags_blob:
-            flags.append("unseen")
-        body = _message_body(msg)
-        return {
-            "uid": str(uid),
-            "folder": folder,
-            "subject": _decode_header_value(msg.get("Subject")),
-            "sender": _decode_header_value(msg.get("From")),
-            "to": _decode_header_value(msg.get("To")),
-            "cc": _decode_header_value(msg.get("Cc")),
-            "date": _parse_date(msg.get("Date")),
-            "flags": flags,
-            "body": body,
-        }
+        return flags_blob, raw
     finally:
         try:
             client.logout()
         except Exception:
             pass
+
+
+def get_message(
+    username: str,
+    password: str,
+    uid: str,
+    server: MailServer,
+    *,
+    folder: str = "INBOX",
+) -> dict[str, Any]:
+    flags_blob, raw = _fetch_raw(username, password, uid, server, folder)
+    msg = email.message_from_bytes(raw)
+    flags = []
+    if "\\Seen" in flags_blob:
+        flags.append("seen")
+    if "\\Flagged" in flags_blob:
+        flags.append("flagged")
+    if "\\Seen" not in flags_blob:
+        flags.append("unseen")
+    html, text, attachments = _extract_parts(msg)
+    return {
+        "uid": str(uid),
+        "folder": folder,
+        "subject": _decode_header_value(msg.get("Subject")),
+        "sender": _decode_header_value(msg.get("From")),
+        "to": _decode_header_value(msg.get("To")),
+        "cc": _decode_header_value(msg.get("Cc")),
+        "date": _parse_date(msg.get("Date")),
+        "flags": flags,
+        "body": _message_body(msg),
+        "html": html,
+        "text": text,
+        "attachments": attachments,
+    }
+
+
+def get_attachment(
+    username: str,
+    password: str,
+    uid: str,
+    part_id: str,
+    server: MailServer,
+    *,
+    folder: str = "INBOX",
+) -> tuple[str, str, bytes]:
+    """첨부·본문 속 이미지 파트 원본을 (파일명, Content-Type, 바이트)로 돌려줍니다."""
+    if not _PART_ID.match(part_id or ""):
+        raise HttpError(400, "첨부 번호가 올바르지 않습니다.")
+    _, raw = _fetch_raw(username, password, uid, server, folder)
+    msg = email.message_from_bytes(raw)
+    for current_id, part in _iter_leaves(msg):
+        if current_id != part_id:
+            continue
+        content_type = part.get_content_type()
+        if part.get_content_maintype() == "text":
+            charset = part.get_content_charset()
+            if charset:
+                content_type = f"{content_type}; charset={charset}"
+        return _part_filename(part_id, part), content_type, _part_bytes(part)
+    raise HttpError(404, "첨부를 찾을 수 없습니다.")
 
 
 def send_message(

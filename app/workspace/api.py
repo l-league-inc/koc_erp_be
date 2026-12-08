@@ -2,6 +2,7 @@ from typing import Any
 
 from asgiref.sync import sync_to_async
 from ninja import Router
+from ninja.errors import HttpError
 
 from api.security import jwt_auth
 from workspace.inbound import (
@@ -96,6 +97,9 @@ from workspace.tree import (
 )
 from workspace.utils import (
     activity_source,
+    AI_HIDDEN_DATABASE_SLUGS,
+    ai_visible_databases,
+    is_mcp_request,
     create_block,
     create_comment,
     create_database,
@@ -144,6 +148,12 @@ from workspace.utils import (
 router = Router(tags=["Workspace"])
 
 
+def _deny_ai_hidden(request, slug: str) -> None:
+    """MCP 호출이면 화면에서 숨긴 시드 영역을 없는 것으로 다룹니다."""
+    if is_mcp_request(request) and slug in AI_HIDDEN_DATABASE_SLUGS:
+        raise HttpError(404, "데이터베이스를 찾을 수 없습니다.")
+
+
 def _dump(payload: Any, *, exclude_unset: bool = False) -> dict:
     return payload.model_dump(exclude_unset=exclude_unset)
 
@@ -187,9 +197,10 @@ async def create_workspace_api(request, payload: WorkspaceCreateSchema):
 async def list_database_api(request):
     @sync_to_async
     def _list():
+        base = ai_visible_databases if is_mcp_request(request) else accessible_databases
         return [
             serialize_database(database)
-            for database in accessible_databases(request.auth).order_by("position", "id")
+            for database in base(request.auth).order_by("position", "id")
         ]
 
     return await _list()
@@ -225,7 +236,9 @@ async def create_database_api(request, payload: DatabaseCreateSchema):
 async def get_database_api(request, database_id: int):
     @sync_to_async
     def _get():
-        return serialize_database(get_database(request.auth, database_id), detail=True)
+        database = get_database(request.auth, database_id)
+        _deny_ai_hidden(request, database.slug)
+        return serialize_database(database, detail=True)
 
     return await _get()
 
@@ -388,7 +401,9 @@ async def delete_view_api(request, view_id: int):
     auth=jwt_auth,
 )
 async def query_record_api(request, payload: RecordQuerySchema):
-    result = await sync_to_async(query_records)(request.auth, _dump(payload))
+    result = await sync_to_async(query_records)(
+        request.auth, _dump(payload), hide_ai=is_mcp_request(request)
+    )
     return result
 
 
@@ -400,6 +415,9 @@ async def query_record_api(request, payload: RecordQuerySchema):
     auth=jwt_auth,
 )
 async def create_record_api(request, database_id: int, payload: RecordCreateSchema):
+    if is_mcp_request(request):
+        database = await sync_to_async(get_database)(request.auth, database_id)
+        _deny_ai_hidden(request, database.slug)
     record = await sync_to_async(create_record)(
         request.auth,
         database_id,
@@ -728,7 +746,9 @@ async def duplicate_record_api(request, record_id: int):
     auth=jwt_auth,
 )
 async def search_workspace_api(request, payload: SearchSchema):
-    return await sync_to_async(search_workspace)(request.auth, _dump(payload))
+    return await sync_to_async(search_workspace)(
+        request.auth, _dump(payload), hide_ai=is_mcp_request(request)
+    )
 
 
 @router.get(

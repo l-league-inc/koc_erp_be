@@ -13,7 +13,7 @@ Daum은 `imap.daum.net:993`(SSL), `smtp.daum.net:465`(SSL)입니다. Naver는 `i
 
 1. 설정 화면에서 `GET /api/v1/mail/account`로 연결 여부를 그립니다. `configured`가 false면 등록 폼을 보여 줍니다.
 2. 제공자, 아이디, 앱 비밀번호를 `PUT /api/v1/mail/account`로 보냅니다. 서버가 IMAP·SMTP 연결을 확인한 뒤 저장합니다. 실패하면 400/502와 안내 문구입니다.
-3. 목록은 `GET /api/v1/mail/messages`입니다. 상세는 `GET /api/v1/mail/messages/{uid}`입니다.
+3. 목록은 `GET /api/v1/mail/messages`입니다. 상세는 `GET /api/v1/mail/messages/{uid}`입니다. 첨부와 본문 속 이미지는 `GET /api/v1/mail/messages/{uid}/attachments/{part_id}`로 받습니다.
 4. 바로 보내려면 `POST /api/v1/mail/send`입니다.
 5. 연결 해제는 `DELETE /api/v1/mail/account`입니다. 204면 설정 화면을 비웁니다.
 6. 업무 대화에서 메일 확인·회신을 하면 고정 스킬 `mail`이 절차를 따릅니다. 발송은 초안(`send_mail`)이고, 사용자가 확정한 뒤에만 나갑니다.
@@ -29,7 +29,8 @@ Daum은 `imap.daum.net:993`(SSL), `smtp.daum.net:465`(SSL)입니다. Naver는 `i
 - `PUT /account/notify` 알림 수신 범위. `importances`는 `urgent`, `normal`, `low`
 - `DELETE /account` 연결 해제. 204
 - `GET /messages` 목록. 쿼리 `folder`(기본 `INBOX`), `limit`(기본 20, 최대 50), `unread_only`
-- `GET /messages/{uid}` 본문 포함. 쿼리 `folder`
+- `GET /messages/{uid}` 본문, 원본 HTML·텍스트, 첨부 목록. 쿼리 `folder`
+- `GET /messages/{uid}/attachments/{part_id}` 첨부 원본 파일. 쿼리 `folder`
 - `POST /send` 즉시 발송
 
 ### 계정 등록
@@ -139,7 +140,72 @@ Daum은 `imap.daum.net:993`(SSL), `smtp.daum.net:465`(SSL)입니다. Naver는 `i
 }
 ```
 
-상세는 목록 필드에 `to`, `cc`, `body`가 추가됩니다. `flags`는 `seen`, `unseen`, `flagged`입니다.
+상세는 목록 필드에 `to`, `cc`, `body`, `html`, `text`, `attachments`가 추가됩니다. `flags`는 `seen`, `unseen`, `flagged`입니다. 상세를 열어도 읽음 표시는 바뀌지 않습니다.
+
+```json
+{
+  "uid": "12345",
+  "folder": "INBOX",
+  "subject": "견적 요청",
+  "sender": "client@example.com",
+  "to": "me@daum.net",
+  "cc": "",
+  "date": "2026-11-11T01:00:00+00:00",
+  "flags": ["seen"],
+  "body": "안녕하세요 견적 부탁드립니다",
+  "html": "<p>안녕하세요</p><img src=\"cid:logo@client\">",
+  "text": "안녕하세요\n견적 부탁드립니다\n",
+  "attachments": [
+    {
+      "part_id": "1.2.2",
+      "filename": "part-1.2.2.png",
+      "content_type": "image/png",
+      "size": 10240,
+      "inline": true,
+      "content_id": "logo@client"
+    },
+    {
+      "part_id": "2",
+      "filename": "견적 요청서.pdf",
+      "content_type": "application/pdf",
+      "size": 482113,
+      "inline": false,
+      "content_id": null
+    }
+  ]
+}
+```
+
+| 필드 | 뜻 |
+|------|----|
+| `body` | AI용 정리 본문입니다. 평문이 있으면 평문, 없으면 HTML 태그를 지운 글이고 2만 자에서 자릅니다. 화면 표시용이 아닙니다. |
+| `html` | 원본 `text/html` 파트입니다. 전송 인코딩(base64·quoted-printable)과 문자셋(EUC-KR 등)만 풀어 UTF-8로 줍니다. 태그를 지우거나 자르지 않습니다. 없으면 빈 문자열입니다. |
+| `text` | 원본 `text/plain` 파트입니다. 규칙은 `html`과 같습니다. 없으면 빈 문자열입니다. |
+| `attachments[].part_id` | 다운로드 경로에 넣는 파트 번호입니다(IMAP 섹션 번호, 예 `2`, `1.2.2`). |
+| `attachments[].filename` | 디코딩한 파일명입니다. 이름이 없는 파트는 `part-{part_id}.{확장자}`입니다. |
+| `attachments[].size` | 디코딩한 바이트 수입니다. |
+| `attachments[].inline` | 본문 속에 넣는 파트면 true입니다. |
+| `attachments[].content_id` | `Content-ID`에서 `<>`를 뺀 값입니다. 없으면 null입니다. |
+
+본문 파트로 쓴 첫 `text/html`·`text/plain`은 `attachments`에 넣지 않습니다. 첨부로 붙은 텍스트 파일(`Content-Disposition: attachment`)과 전달된 메일(`message/rfc822`, `.eml`)은 `attachments`에 있습니다.
+
+#### 화면 표시
+
+- `html`이 있으면 그것을 그리고, 없으면 `text`를 줄바꿈을 살려 그립니다.
+- `html`은 외부 메일 원문이라 스크립트가 들어 있을 수 있습니다. DOMPurify 등으로 정리하거나 `sandbox` iframe(`allow-scripts` 없이)으로 그립니다. 앱 DOM에 그대로 `innerHTML` 하지 않습니다.
+- `src="cid:…"` 이미지는 `content_id`가 같은 첨부를 다운로드 API로 받아 `URL.createObjectURL(blob)`로 바꿉니다. 다운로드 API는 JWT 헤더가 필요해서 `<img src>`에 경로를 바로 넣을 수 없습니다.
+- `inline`이 false인 항목은 첨부 목록으로 보여 줍니다. `inline`이 true여도 본문에 `cid:`로 쓰이지 않은 항목은 첨부 목록에 함께 두면 빠지는 파일이 없습니다.
+
+### 첨부 내려받기
+
+`GET /messages/{uid}/attachments/{part_id}?folder=INBOX`는 JWT로 인증하고 파트 원본 바이트를 돌려줍니다.
+
+- `Content-Type`: 파트 형식입니다. 텍스트 파트는 원래 `charset`이 붙습니다.
+- `Content-Disposition`: `attachment; filename="<ASCII 대체 이름>"; filename*=UTF-8''<퍼센트 인코딩 이름>`. 한글 파일명은 `filename*`를 읽습니다.
+- `X-Content-Type-Options: nosniff`, `Cache-Control: private, max-age=300`
+- `part_id` 형식이 틀리면 400 `첨부 번호가 올바르지 않습니다.`, 그런 파트가 없으면 404 `첨부를 찾을 수 없습니다.`입니다.
+
+호출마다 메일 원문 전체를 IMAP으로 다시 받습니다. 큰 첨부가 여럿이면 화면에서 필요할 때만 부릅니다.
 
 ### 발송
 
@@ -169,7 +235,7 @@ Daum은 `imap.daum.net:993`(SSL), `smtp.daum.net:465`(SSL)입니다. Naver는 `i
 
 ## 에이전트
 
-고정 스킬 이름은 `mail`입니다. 도구는 `list_mails`, `get_mail`, `propose_send_mail`입니다. 발송 초안 `kind`는 `send_mail`이고 `payload`는 `to`, `subject`, `body`, 선택 `cc`·`bcc`입니다. 확정 응답에 `mails` 배열이 추가됩니다. 항목은 `action_id`, `sender`, `to`, `cc`, `bcc`, `subject`입니다. 계정이 없으면 도구가 400을 내고, 화면은 설정으로 안내하면 됩니다.
+고정 스킬 이름은 `mail`입니다. 도구는 `list_mails`, `get_mail`, `propose_send_mail`입니다. `get_mail`은 `body`와 첨부 메타만 모델에 넘기고 `html`·`text`는 넘기지 않습니다. 발송 초안 `kind`는 `send_mail`이고 `payload`는 `to`, `subject`, `body`, 선택 `cc`·`bcc`입니다. 확정 응답에 `mails` 배열이 추가됩니다. 항목은 `action_id`, `sender`, `to`, `cc`, `bcc`, `subject`입니다. 계정이 없으면 도구가 400을 내고, 화면은 설정으로 안내하면 됩니다.
 
 ## MCP
 
@@ -177,12 +243,13 @@ Daum은 `imap.daum.net:993`(SSL), `smtp.daum.net:465`(SSL)입니다. Naver는 `i
 
 - `GET /api/v1/mail/account`
 - `GET /api/v1/mail/messages`
-- `GET /api/v1/mail/messages/{uid}`
+- `GET /api/v1/mail/messages/{uid}`. MCP 호출에서는 `html`·`text`가 빈 문자열이고 `body`와 `attachments`만 채웁니다.
 - `POST /api/v1/mail/send` (즉시 발송)
 
 열지 않는 것:
 
 - `PUT /account`, `PUT /account/notify`, `DELETE /account` (앱 비밀번호와 수신 범위 변경)
+- `GET /messages/{uid}/attachments/{part_id}` (파일 바이트)
 
 ## 구현 체크리스트
 
@@ -198,9 +265,8 @@ Daum은 `imap.daum.net:993`(SSL), `smtp.daum.net:465`(SSL)입니다. Naver는 `i
 ## 비범위
 
 - Gmail 등 Daum·Naver 외 제공자
-- 첨부 업로드·다운로드
+- 발송 첨부 업로드
 - 폴더 생성·이동 UI
-- 메일 HTML 정밀 렌더
 - MCP로 자격증명 저장
 - 워크봇 예약 발송
 - 받은편지함 외 폴더의 도착 알림

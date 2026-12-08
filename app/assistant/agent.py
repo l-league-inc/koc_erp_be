@@ -23,7 +23,9 @@ from document.utils import get_file_detail, search_files
 from mail import service as mail_service
 from workspace.utils import (
     accessible_databases,
+    ai_visible_databases,
     create_record,
+    is_ai_hidden,
     fold_date_range_aliases,
     get_membership,
     STOCK_DATABASE_SLUGS,
@@ -428,10 +430,10 @@ def _session(user, session_id: int) -> AgentSession:
     return session
 
 
-def _database(user, workspace_id: int, slug: str):
-    database = (
-        accessible_databases(user).filter(workspace_id=workspace_id, slug=slug).first()
-    )
+def _database(user, workspace_id: int, slug: str, *, include_hidden: bool = False):
+    """AI 도구가 쓰는 영역 조회입니다. 확정처럼 사람이 결정하는 경로만 숨긴 영역을 엽니다."""
+    base = accessible_databases(user) if include_hidden else ai_visible_databases(user)
+    database = base.filter(workspace_id=workspace_id, slug=slug).first()
     if database is None:
         raise HttpError(404, "데이터베이스를 찾을 수 없습니다.")
     return database
@@ -456,7 +458,7 @@ def _related_slugs(user, session: AgentSession) -> set[str]:
     if not target_ids:
         return set()
     return set(
-        accessible_databases(user)
+        ai_visible_databases(user)
         .filter(workspace_id=session.workspace_id, id__in=target_ids)
         .values_list("slug", flat=True)
     )
@@ -1003,7 +1005,7 @@ def _dispatch(session: AgentSession, user, name: str, arguments: dict[str, Any],
     if name == "find_self_employee":
         return find_self_employee(user, session.workspace_id)
     if name == "list_databases":
-        databases = accessible_databases(user).filter(workspace_id=session.workspace_id)
+        databases = ai_visible_databases(user).filter(workspace_id=session.workspace_id)
         if session.database_slug:
             databases = databases.filter(
                 slug__in={session.database_slug, *_related_slugs(user, session)}
@@ -1022,6 +1024,7 @@ def _dispatch(session: AgentSession, user, name: str, arguments: dict[str, Any],
             return query_records(
                 user,
                 {"database_slug": slug, "filters": filters, "q": keyword, "page": 1, "page_size": 20},
+                hide_ai=True,
             )
         return query_records(
             user,
@@ -1032,6 +1035,7 @@ def _dispatch(session: AgentSession, user, name: str, arguments: dict[str, Any],
                 "page": 1,
                 "page_size": 20,
             },
+            hide_ai=True,
         )
     if name == "propose_create_record":
         slug = _scoped_slug(session, str(arguments.get("database_slug") or ""))
@@ -1064,7 +1068,7 @@ def _dispatch(session: AgentSession, user, name: str, arguments: dict[str, Any],
             revised["action_id"] = pending.id
             return _revise_pending(session, user, revised, created)
         record = get_record(user, record_id)
-        if record.database.workspace_id != session.workspace_id:
+        if record.database.workspace_id != session.workspace_id or is_ai_hidden(record.database):
             raise HttpError(404, "레코드를 찾을 수 없습니다.")
         if session.database_slug and record.database.slug != session.database_slug:
             raise HttpError(400, "이 대화는 선택한 영역만 다룹니다.")
@@ -1134,11 +1138,13 @@ def _dispatch(session: AgentSession, user, name: str, arguments: dict[str, Any],
         uid = str(arguments.get("uid") or "").strip()
         if not uid:
             raise HttpError(400, "메일 uid가 필요합니다.")
-        return mail_service.get_message(
+        message = mail_service.get_message(
             user,
             uid,
             folder=str(arguments.get("folder") or "INBOX"),
         )
+        # 원본 HTML·텍스트는 화면용입니다. 모델에는 정리한 body만 넘깁니다.
+        return {key: value for key, value in message.items() if key not in {"html", "text"}}
     if name == "propose_send_mail":
         to_raw = arguments.get("to") or []
         if not isinstance(to_raw, list) or not to_raw:
@@ -1402,7 +1408,9 @@ def _aligned_payload_values(
 def _apply_proposed_action(user, session: AgentSession, action: ProposedAction) -> tuple[str, dict[str, Any]]:
     payload = dict(action.payload or {})
     if action.kind == ProposedAction.Kind.CREATE_RECORD:
-        database = _database(user, session.workspace_id, payload["database_slug"])
+        database = _database(
+            user, session.workspace_id, payload["database_slug"], include_hidden=True
+        )
         clock = bool(payload.pop("clock", False))
         values = _aligned_payload_values(database, payload)
         action.payload = payload

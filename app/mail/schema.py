@@ -35,6 +35,15 @@ class MailMessageListItemSchema(Schema):
     snippet: str
 
 
+class MailAttachmentSchema(Schema):
+    part_id: str
+    filename: str
+    content_type: str
+    size: int
+    inline: bool
+    content_id: Optional[str] = None
+
+
 class MailMessageDetailSchema(Schema):
     uid: str
     folder: str
@@ -45,6 +54,9 @@ class MailMessageDetailSchema(Schema):
     date: Optional[str] = None
     flags: list[str]
     body: str
+    html: str = ""
+    text: str = ""
+    attachments: list[MailAttachmentSchema] = []
 
 
 class MailSendSchema(Schema):

@@ -199,6 +199,21 @@ def get_message(user, uid: str, *, folder: str = "INBOX") -> dict[str, Any]:
         raise
 
 
+def get_attachment(
+    user, uid: str, part_id: str, *, folder: str = "INBOX"
+) -> tuple[str, str, bytes]:
+    account = _load_account(user)
+    username, password = _credentials(account)
+    server = _server_for(account.provider)
+    folder_name = (folder or "INBOX").strip() or "INBOX"
+    try:
+        return daum.get_attachment(username, password, uid, part_id, server, folder=folder_name)
+    except HttpError as exc:
+        account.last_error = str(exc.message)
+        account.save(update_fields=["last_error", "updated_at"])
+        raise
+
+
 def send_message(
     user,
     *,

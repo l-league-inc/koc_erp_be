@@ -13,6 +13,7 @@ from notification.models import Notification
 from workspace.models import Property, RecordActivity, WorkspaceMember
 from workspace.utils import (
     accessible_databases,
+    ai_visible_databases,
     create_record,
     fold_date_range_aliases,
     get_membership,
@@ -284,7 +285,7 @@ def draft_workbot(user, workspace_id: int, instruction: str, model: str = "") ->
     if not text:
         raise HttpError(400, "지시가 필요합니다.")
     get_membership(user, workspace_id)
-    databases = accessible_databases(user).filter(workspace_id=workspace_id)
+    databases = ai_visible_databases(user).filter(workspace_id=workspace_id)
     catalog = _schema_catalog(databases)
     chosen = llm.use_model(user, model)
     parsed = llm.complete_json(

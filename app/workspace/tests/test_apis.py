@@ -37,6 +37,10 @@ class WorkspaceApiTests(TestCase):
             data["X-KOC-Client"] = "mcp"
         return data
 
+    async def _database_id(self, slug: str) -> int:
+        response = await self.client.get("/database", headers=self.headers())
+        return next(item["id"] for item in response.json() if item["slug"] == slug)
+
     async def _sales_id(self) -> int:
         response = await self.client.get("/database", headers=self.headers())
         self.assertEqual(response.status_code, 200)
@@ -120,11 +124,63 @@ class WorkspaceApiTests(TestCase):
         self.assertEqual(activity.source, RecordActivity.Source.USER)
         self.assertEqual(activity.action, RecordActivity.Action.CREATED)
 
-    async def test_mcp_update_is_marked(self):
+    async def test_mcp_hides_seed_databases_from_ai(self):
+        hidden = {"hr", "gov", "purchase", "sales", "docs"}
+        listed = await self.client.get("/database", headers=self.headers(mcp=True))
+        self.assertEqual(listed.status_code, 200, listed.json())
+        self.assertEqual({item["slug"] for item in listed.json()} & hidden, set())
+        self.assertIn("daily", {item["slug"] for item in listed.json()})
+
+        full = await self.client.get("/database", headers=self.headers())
+        self.assertTrue(hidden <= {item["slug"] for item in full.json()})
+
         sales_id = await self._sales_id()
-        created = await self.client.post(
+        daily_id = await self._database_id("daily")
+        for slug_or_id in ({"database_id": sales_id}, {"database_slug": "sales"}):
+            queried = await self.client.post(
+                "/query", json=slug_or_id, headers=self.headers(mcp=True)
+            )
+            self.assertEqual(queried.status_code, 404, queried.json())
+        schema = await self.client.get(f"/database/{sales_id}", headers=self.headers(mcp=True))
+        self.assertEqual(schema.status_code, 404)
+        blocked = await self.client.post(
             f"/database/{sales_id}/record",
-            json={"title": "견적 초안", "values": {"status": "접수", "kind": "견적"}},
+            json={"title": "견적"},
+            headers=self.headers(mcp=True),
+        )
+        self.assertEqual(blocked.status_code, 404)
+
+        await self.client.post(
+            f"/database/{sales_id}/record", json={"title": "숨김 검색어"}, headers=self.headers()
+        )
+        await self.client.post(
+            f"/database/{daily_id}/record", json={"title": "보임 검색어"}, headers=self.headers()
+        )
+        workspace_id = full.json()[0]["workspace_id"]
+        merged = await self.client.post(
+            "/query", json={"workspace_id": workspace_id}, headers=self.headers(mcp=True)
+        )
+        self.assertEqual(
+            {item["title"] for item in merged.json()["data"]}, {"보임 검색어"}
+        )
+        found = await self.client.post(
+            "/search",
+            json={"workspace_id": workspace_id, "q": "검색어"},
+            headers=self.headers(mcp=True),
+        )
+        self.assertEqual([item["title"] for item in found.json()["data"]], ["보임 검색어"])
+        found_ui = await self.client.post(
+            "/search",
+            json={"workspace_id": workspace_id, "q": "검색어"},
+            headers=self.headers(),
+        )
+        self.assertEqual(len(found_ui.json()["data"]), 2)
+
+    async def test_mcp_update_is_marked(self):
+        daily_id = await self._database_id("daily")
+        created = await self.client.post(
+            f"/database/{daily_id}/record",
+            json={"title": "견적 초안", "values": {"status": "대기"}},
             headers=self.headers(mcp=True),
         )
         self.assertEqual(created.status_code, 201, created.json())

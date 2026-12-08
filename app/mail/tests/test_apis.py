@@ -169,3 +169,71 @@ class MailApiTests(TestCase):
             )
         self.assertEqual(saved.status_code, 400)
         mocked.assert_not_called()
+
+    async def _connect(self):
+        with patch("mail.service.daum.test_connection"):
+            await self.client.put(
+                "/account",
+                json={"username": "daumid", "app_password": "secret"},
+                headers=self.headers(),
+            )
+
+    async def test_detail_raw_fields_hidden_from_mcp(self):
+        await self._connect()
+        message = {
+            "uid": "1",
+            "folder": "INBOX",
+            "subject": "hello",
+            "sender": "a@example.com",
+            "flags": ["seen"],
+            "body": "본문",
+            "html": "<p>본문</p>",
+            "text": "본문",
+            "attachments": [
+                {
+                    "part_id": "1.2",
+                    "filename": "logo.png",
+                    "content_type": "image/png",
+                    "size": 3,
+                    "inline": True,
+                    "content_id": "logo@koc",
+                }
+            ],
+        }
+        with patch("mail.service.daum.get_message", return_value=message):
+            detail = await self.client.get("/messages/1", headers=self.headers())
+            mcp = await self.client.get(
+                "/messages/1", headers={**self.headers(), "X-KOC-Client": "mcp"}
+            )
+        self.assertEqual(detail.status_code, 200, detail.json())
+        self.assertEqual(detail.json()["html"], "<p>본문</p>")
+        self.assertEqual(detail.json()["attachments"][0]["content_id"], "logo@koc")
+        self.assertEqual(mcp.json()["html"], "")
+        self.assertEqual(mcp.json()["text"], "")
+        self.assertEqual(mcp.json()["body"], "본문")
+        self.assertEqual(len(mcp.json()["attachments"]), 1)
+
+    async def test_attachment_download_sets_utf8_filename(self):
+        await self._connect()
+        with patch(
+            "mail.service.daum.get_attachment",
+            return_value=('견적 "최종"\r\n.pdf', "application/pdf", b"%PDF-1.4"),
+        ) as fetched:
+            response = await self.client.get(
+                "/messages/7/attachments/2?folder=Sent", headers=self.headers()
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, b"%PDF-1.4")
+        self.assertEqual(response["Content-Type"], "application/pdf")
+        self.assertEqual(
+            response["Content-Disposition"],
+            "attachment; filename=\"__ __.pdf\"; "
+            "filename*=UTF-8''%EA%B2%AC%EC%A0%81%20%EC%B5%9C%EC%A2%85.pdf",
+        )
+        self.assertEqual(response["X-Content-Type-Options"], "nosniff")
+        args = fetched.call_args
+        self.assertEqual(args.args[2:4], ("7", "2"))
+        self.assertEqual(args.kwargs["folder"], "Sent")
+
+        unauthorized = await self.client.get("/messages/7/attachments/2")
+        self.assertEqual(unauthorized.status_code, 401)

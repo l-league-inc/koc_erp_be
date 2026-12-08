@@ -46,10 +46,19 @@ KOC 워크스페이스의 데이터 원본은 Django입니다. Notion.com과 동
 
 두 명령 모두 워크스페이스 `koc`가 없으면 만들고, 활성(`status=A`) 사용자를 멤버로 넣습니다. 이미 있는 데이터베이스와 속성은 덮어쓰지 않습니다. 같은 제목의 레코드도 다시 만들지 않습니다.
 
-- `python manage.py seed_koc_workspace`: 단순 여섯 영역. `section`은 비어 있습니다. 담당은 `people`이고 사용자 id입니다. 고정 스킬은 이 영역을 쓰지 않습니다.
+- `python manage.py seed_koc_workspace`: 단순 여섯 영역. `section`은 비어 있습니다. 담당은 `people`이고 사용자 id입니다. 고정 스킬 중 일정만 `daily`를 씁니다. 나머지 다섯 영역(`hr`, `gov`, `purchase`, `sales`, `docs`)은 화면에서 숨기고 AI에게도 숨깁니다(아래 "AI 숨김 영역").
 - `python manage.py seed_koc_pages`: CSV 원본은 `app/workspace/fixtures/koc/`입니다. 데이터베이스 15개를 `section`으로 여섯 페이지에 묶고, 값이 있는 행을 레코드로 넣습니다. 프론트 속성 표는 [koc_pages_frontend.md](koc_pages_frontend.md)입니다.
 
-`seed_koc_pages`의 페이지 키는 `hr`, `daily`, `gov`, `purchase`, `sales`, `docs`입니다. 글자는 `seed_koc_workspace` 데이터베이스 slug와 같고, 데이터는 다릅니다. 그 `hr`의 담당은 멤버 id이고, CSV `attendance.employee`는 임직원 레코드 관계입니다. 고정 스킬은 CSV 데이터베이스를 씁니다. 출근은 `attendance`, 휴가는 `leave`, 일정은 `tasks`, 견적 레코드는 `quotes`, 출장은 `trip`, A/S는 `after_service`입니다. 견적서 파일은 `estimate` 스킬이고 레코드를 만들지 않습니다.
+`seed_koc_pages`의 페이지 키는 `hr`, `daily`, `gov`, `purchase`, `sales`, `docs`입니다. 글자는 `seed_koc_workspace` 데이터베이스 slug와 같고, 데이터는 다릅니다. 그 `hr`의 담당은 멤버 id이고, CSV `attendance.employee`는 임직원 레코드 관계입니다. 고정 스킬은 일정을 빼고 CSV 데이터베이스를 씁니다. 출근은 `attendance`, 휴가는 `leave`, 일정은 시드 `daily`, 견적 레코드는 `quotes`, 출장은 `trip`, A/S는 `after_service`입니다. 견적서 파일은 `estimate` 스킬이고 레코드를 만들지 않습니다.
+
+### AI 숨김 영역
+
+`workspace.utils.AI_HIDDEN_DATABASE_SLUGS`(`hr`, `gov`, `purchase`, `sales`, `docs`)는 화면에서 숨긴 시드 영역입니다. AI 경로에서는 없는 영역처럼 다룹니다.
+
+- 에이전트: `list_databases`에서 빠지고, `get_database_schema`·`query_records`·`propose_*`로 지정하면 404입니다. slug 없는 `query_records`에도 그 행이 없습니다. 이미 만들어진 초안의 확정은 막지 않습니다.
+- 워크봇: 초안 설계 프롬프트 목록과 `list_databases`에서 빠집니다. 사람이 봇 대상(`database_slug`)으로 고른 영역은 그 봇에서만 엽니다.
+- MCP(`X-KOC-Client: mcp`): `database_list`, `record_query`, `workspace_search`에서 빠지고 `database_get`, `record_create`는 404입니다.
+- 프론트가 쓰는 REST 응답(헤더 없음)은 그대로입니다.
 
 관계 대상은 세 데이터베이스입니다.
 

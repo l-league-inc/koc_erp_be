@@ -16,7 +16,9 @@ from assistant.web_search import search_web
 from document.utils import get_file_detail, search_files
 from workspace.models import RecordActivity
 from workspace.utils import (
+    AI_HIDDEN_DATABASE_SLUGS,
     accessible_databases,
+    ai_visible_databases,
     create_record,
     fold_date_range_aliases,
     get_record,
@@ -101,10 +103,14 @@ def _dump(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, default=_json_default)
 
 
-def _database(bot: Workbot, owner, slug: str):
-    database = (
-        accessible_databases(owner).filter(workspace_id=bot.workspace_id, slug=slug).first()
-    )
+def _ai_may_open(bot: Workbot, slug: str) -> bool:
+    """숨긴 시드 영역은 사람이 봇 대상으로 고른 경우에만 엽니다."""
+    return slug not in AI_HIDDEN_DATABASE_SLUGS or slug == bot.database_slug
+
+
+def _database(bot: Workbot, owner, slug: str, *, include_hidden: bool = False):
+    base = accessible_databases(owner) if include_hidden or _ai_may_open(bot, slug) else ai_visible_databases(owner)
+    database = base.filter(workspace_id=bot.workspace_id, slug=slug).first()
     if database is None:
         raise HttpError(404, "데이터베이스를 찾을 수 없습니다.")
     return database
@@ -215,7 +221,7 @@ def _update(
     record_ids: list[int],
 ) -> Any:
     record = get_record(owner, int(arguments["record_id"]))
-    if record.database.workspace_id != bot.workspace_id:
+    if record.database.workspace_id != bot.workspace_id or not _ai_may_open(bot, record.database.slug):
         raise HttpError(404, "레코드를 찾을 수 없습니다.")
     data: dict[str, Any] = {}
     if arguments.get("title") is not None:
@@ -246,7 +252,7 @@ def _dispatch(
     if name == "list_members":
         return list_members(owner, bot.workspace_id)
     if name == "list_databases":
-        databases = accessible_databases(owner).filter(workspace_id=bot.workspace_id)
+        databases = ai_visible_databases(owner).filter(workspace_id=bot.workspace_id)
         return [serialize_database(item) for item in databases.order_by("position", "id")]
     if name == "get_database_schema":
         slug = str(arguments.get("database_slug") or bot.database_slug).strip()
@@ -262,7 +268,7 @@ def _dispatch(
         }
         if slug:
             payload["database_slug"] = slug
-        return query_records(owner, payload)
+        return query_records(owner, payload, hide_ai=not (slug and _ai_may_open(bot, slug)))
     if name == "search_documents":
         return search_files(
             owner,
@@ -343,7 +349,7 @@ def apply_pending(bot: Workbot, owner, pending: list[dict[str, Any]]) -> list[in
     record_ids: list[int] = []
     for item in pending:
         if item.get("kind") == "create_record":
-            database = _database(bot, owner, str(item["database_slug"]))
+            database = _database(bot, owner, str(item["database_slug"]), include_hidden=True)
             saved = create_record(
                 owner,
                 database.id,

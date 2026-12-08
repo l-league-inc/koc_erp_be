@@ -170,12 +170,14 @@ class WorkbotApiTests(WorkbotFixture):
             system = messages[0]["content"]
             self.assertIn("한국어로만 작성합니다", system)
             self.assertIn("정부지원사업", system)
-            self.assertIn("hr (", system)
+            self.assertIn("daily (", system)
+            for hidden in ("hr", "gov", "purchase", "sales", "docs"):
+                self.assertNotIn(f"- {hidden} (", system)
             self.assertIn("status:", system)
             return {
                 "name": "근태 마감 알림봇",
                 "description": "미입력 알림",
-                "database_slug": "hr",
+                "database_slug": "daily",
                 "schedule": "30 9 * * 5",
                 "estimated_minutes": 5,
                 "spec": self._notify_spec(),

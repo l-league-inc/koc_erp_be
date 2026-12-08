@@ -30,6 +30,8 @@ from workspace.models import (
 
 SLUG_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,49}$")
 STOCK_DATABASE_SLUGS = frozenset({"inventory", "purchase"})
+# 화면에서 숨긴 seed_koc_workspace 영역입니다. 에이전트·워크봇·MCP에도 보이지 않습니다.
+AI_HIDDEN_DATABASE_SLUGS = frozenset({"hr", "gov", "purchase", "sales", "docs"})
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 MCP_CLIENT_HEADER = "X-KOC-Client"
 MAX_PAGE_SIZE = 100
@@ -61,6 +63,14 @@ GROUP_PROPERTY_TYPES = {
 COVER_PROPERTY_TYPES = {Property.Type.FILES, Property.Type.URL}
 ACTIVITY_LIMIT = 50
 TRASH_LIMIT = 100
+
+
+def is_mcp_request(request) -> bool:
+    return request.headers.get(MCP_CLIENT_HEADER) == RecordActivity.Source.MCP
+
+
+def is_ai_hidden(database: Database) -> bool:
+    return database.slug in AI_HIDDEN_DATABASE_SLUGS
 
 
 def activity_source(request) -> str:
@@ -175,6 +185,11 @@ def get_block(user, block_id: int) -> Block:
 def accessible_databases(user) -> QuerySet[Database]:
     workspace_ids = WorkspaceMember.objects.filter(user=user).values("workspace_id")
     return Database.objects.filter(workspace_id__in=workspace_ids)
+
+
+def ai_visible_databases(user) -> QuerySet[Database]:
+    """AI가 조회·작성할 수 있는 데이터베이스입니다. 숨긴 시드 영역은 뺍니다."""
+    return accessible_databases(user).exclude(slug__in=AI_HIDDEN_DATABASE_SLUGS)
 
 
 def list_members(user, workspace_id: int) -> list[dict[str, Any]]:
@@ -2438,13 +2453,13 @@ def _sidebar_recent_documents(data: dict[str, Any]) -> bool:
     return page == 1 and page_size == _RECENT_DOCUMENT_PAGE_SIZE
 
 
-def query_records(user, data: dict[str, Any]) -> dict[str, Any]:
+def query_records(user, data: dict[str, Any], *, hide_ai: bool = False) -> dict[str, Any]:
     page = int(data.get("page") or 1)
     page_size = int(data.get("page_size") or 20)
     if page < 1 or page_size < 1 or page_size > MAX_PAGE_SIZE:
         raise HttpError(400, "페이지 값이 올바르지 않습니다.")
 
-    databases = accessible_databases(user)
+    databases = ai_visible_databases(user) if hide_ai else accessible_databases(user)
     view_filters: Any = []
     view_sorts: list[dict] = []
     if data.get("view_id"):
@@ -2454,6 +2469,8 @@ def query_records(user, data: dict[str, Any]) -> dict[str, Any]:
         view_sorts = _normalize_sort_items(view.sorts)
     if data.get("database_id"):
         database = get_database(user, int(data["database_id"]))
+        if hide_ai and is_ai_hidden(database):
+            raise HttpError(404, "데이터베이스를 찾을 수 없습니다.")
         if data.get("view_id") and view.database_id != database.id:
             raise HttpError(400, "보기가 데이터베이스와 맞지 않습니다.")
         databases = databases.filter(id=database.id)
@@ -2867,14 +2884,15 @@ def _page_window(page: int, page_size: int) -> tuple[int, int]:
     return page, page_size
 
 
-def search_workspace(user, data: dict[str, Any]) -> dict[str, Any]:
+def search_workspace(user, data: dict[str, Any], *, hide_ai: bool = False) -> dict[str, Any]:
     page, page_size = _page_window(int(data.get("page") or 1), int(data.get("page_size") or 20))
     workspace_id = int(data["workspace_id"])
     get_membership(user, workspace_id)
     keyword = str(data.get("q") or "").strip()
     if not keyword:
         raise HttpError(400, "검색어가 필요합니다.")
-    databases = accessible_databases(user).filter(workspace_id=workspace_id)
+    base = ai_visible_databases(user) if hide_ai else accessible_databases(user)
+    databases = base.filter(workspace_id=workspace_id)
     records = Record.objects.filter(database__in=databases).select_related("database")
     value_ids = PropertyValue.objects.filter(
         record__database__in=databases,

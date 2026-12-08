@@ -1,4 +1,8 @@
+import re
+from urllib.parse import quote
+
 from asgiref.sync import sync_to_async
+from django.http import HttpResponse
 from ninja import Router
 
 from api.security import jwt_auth
@@ -12,6 +16,7 @@ from mail.schema import (
     MailSendResponseSchema,
     MailSendSchema,
 )
+from workspace.utils import is_mcp_request
 
 router = Router(tags=["Mail"])
 
@@ -90,15 +95,50 @@ async def list_messages_api(
     )
 
 
+def _content_disposition(filename: str) -> str:
+    """한글 파일명이 깨지지 않게 RFC 5987 filename*와 ASCII 대체 이름을 함께 씁니다."""
+    safe = re.sub(r"[\"\\\r\n]", "", filename).strip() or "attachment"
+    fallback = re.sub(r"[^\x20-\x7e]", "_", safe)
+    return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(safe, safe='')}"
+
+
 @router.get(
     "/messages/{uid}",
     summary="[C] 메일 상세 조회",
-    description="IMAP으로 메일 본문을 조회합니다.",
+    description=(
+        "IMAP으로 메일을 조회합니다. body는 AI용 정리 본문(태그 제거, 2만 자)입니다. "
+        "html·text는 전송 인코딩과 문자셋만 풀어 UTF-8로 준 원본이고 자르지 않습니다. "
+        "attachments의 part_id로 첨부를 내려받고, inline·content_id로 본문 속 cid: 이미지를 바꿉니다. "
+        "MCP 호출에서는 html·text가 빈 문자열입니다."
+    ),
     response=MailMessageDetailSchema,
     auth=jwt_auth,
 )
 async def get_message_api(request, uid: str, folder: str = "INBOX"):
-    return await sync_to_async(service.get_message)(request.auth, uid, folder=folder)
+    message = await sync_to_async(service.get_message)(request.auth, uid, folder=folder)
+    if is_mcp_request(request):
+        message = {**message, "html": "", "text": ""}
+    return message
+
+
+@router.get(
+    "/messages/{uid}/attachments/{part_id}",
+    summary="[C] 메일 첨부 내려받기",
+    description=(
+        "첨부나 본문 속 이미지의 원본 바이트를 돌려줍니다. part_id는 상세 응답 attachments의 값입니다. "
+        "Content-Disposition은 filename*=UTF-8''… 형식입니다."
+    ),
+    auth=jwt_auth,
+)
+async def get_attachment_api(request, uid: str, part_id: str, folder: str = "INBOX"):
+    filename, content_type, payload = await sync_to_async(service.get_attachment)(
+        request.auth, uid, part_id, folder=folder
+    )
+    response = HttpResponse(payload, content_type=content_type)
+    response["Content-Disposition"] = _content_disposition(filename)
+    response["X-Content-Type-Options"] = "nosniff"
+    response["Cache-Control"] = "private, max-age=300"
+    return response
 
 
 @router.post(

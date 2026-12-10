@@ -22,6 +22,49 @@ audience: frontend
 7. `pending` 초안이 있으면 내용을 보여주고, 확인 후 `POST /api/v1/agent/session/{session_id}/confirm`에 `action_ids`를 보냅니다. 출근 생성·수정은 이미 `confirmed`이므로 확정 API를 다시 호출하지 않습니다.
 8. 확정 응답의 `message`를 대화 끝에 붙입니다. 이 문장이 확정 사실이며, 다음 사용자 문장에서 서버가 초안 상태를 모델에 함께 넣습니다. `records`로 만들어진 행을 엽니다. 스킬 초안이면 `skills`의 `name`으로 스킬 목록을 다시 불러옵니다. 메일 발송 초안이면 `mails`로 발송 결과를 보여 줍니다. 견적서 초안이면 `estimates`의 `draft`로 편집 폼을 열고 `docx_base64`를 미리보기로 둡니다. PDF와 메일은 [estimate_frontend.md](estimate_frontend.md)의 API로 이어 갑니다.
 
+## 업무 가이드 패널
+
+대화 옆 가이드 패널은 메시지 전송 응답과 대화 상세 조회의 `skill`, `collected`, `asking` 세 값으로 그립니다. 응답마다 오므로 별도 API는 없습니다.
+
+| 필드 | 타입 | 의미 |
+|------|------|------|
+| `skill` | string \| null | 지금 처리 중인 고정 스킬 이름. `attendance`, `leave`, `schedule`, `quote`, `estimate`, `travel`, `after_service`, `mail`, `web_search` 중 하나이고, 고정 스킬 업무가 아니면 `null`. 워크스페이스 스킬은 `null`입니다. |
+| `collected` | object | 그 스킬에서 지금까지 대화로 파악한 값 `{키: 값}`. 초안이 만들어지기 전에도 옵니다. 값이 없는 키는 빠집니다. 스킬이 없으면 `{}` |
+| `asking` | string[] | 이번 도우미 답변에서 사용자에게 되묻는 항목 키. 묻지 않았으면 `[]` |
+
+```json
+{
+  "message": {"id": 12, "role": "assistant", "content": "공임 등급(상·중·하)과 작업 시간을 알려 주시면 초안을 만들게요.", "created_at": "..."},
+  "proposed_actions": [],
+  "skill": "estimate",
+  "collected": {
+    "client": "LG유플러스",
+    "department": "수원운영팀",
+    "product_name": "ESLP-440P",
+    "devices": [{"part_name": "배터리", "part_qty": 1, "part_unit_price": 260000}]
+  },
+  "asking": ["labor_level", "labor_hours"]
+}
+```
+
+키 약속:
+
+- `estimate`: 견적서 초안 `payload`와 같은 키입니다. `client`, `department`, `contact`, `issued_on`, `product_name`, `devices`, `shipping_qty`, `shipping_unit_price`. `devices`는 배열이고 항목 키는 `serial`, `part_name`, `part_unit`, `part_qty`, `part_unit_price`, `labor_level`, `labor_hours`, `labor_unit_price`입니다. 장비 항목을 되물을 때 `asking`에는 `labor_level`처럼 항목 키가 그대로 옵니다.
+- `mail`: `to`, `subject`, `body`, 선택 `cc`, `bcc`.
+- 레코드 스킬(`attendance`, `leave`, `schedule`, `quote`, `travel`, `after_service`): 대상 영역 속성 slug와 `title`입니다. 영역은 각각 `attendance`, `leave`, `daily`, `quotes`, `trip`, `after_service`이고 속성 이름은 그 데이터베이스 스키마 조회로 얻습니다. 관계·사람 칸은 대개 화면에 보일 이름 문자열로 옵니다. 모델이 알리지 않은 칸을 초안에서 채운 경우에는 초안 값(레코드 id 배열 등)일 수 있습니다.
+- `web_search`: 정해진 키가 없습니다. `skill`만 표시에 씁니다.
+
+값은 화면 표시용입니다. 저장·확정되는 내용은 여전히 `proposed_actions`의 `payload`입니다. 모델이 말로만 알린 값이므로 가이드 값을 초안 대신 저장에 쓰지 않습니다.
+
+상태 규칙:
+
+- 모델이 이번 답변에서 상태를 알리면 그 값으로 바꿉니다. `collected`는 누적 전체 값이라 화면은 받은 객체로 통째로 교체합니다.
+- 모델이 알리지 않은 답변이면 `skill`과 `collected`는 직전 값을 이어 가고 `asking`은 `[]`입니다.
+- 이번 답변에 고정 스킬 초안이 생기면, `collected`에서 비어 있던 키를 초안 값으로 채웁니다.
+- 고정 스킬과 무관한 일로 넘어가면 `skill`이 `null`이 되고 나머지도 비웁니다.
+- 확정(`POST /session/{id}/confirm`)은 가이드 상태를 바꾸지 않으며 확정 응답에는 세 값이 없습니다. 확정 뒤 패널을 닫을지 유지할지는 화면이 정합니다.
+- `GET /session/{session_id}` 상세에는 마지막 응답의 세 값이 그대로 담깁니다. 예전 대화를 다시 열면 이 값으로 패널을 복원합니다. 새 대화는 `null`, `{}`, `[]`입니다.
+
 ## API
 
 - `GET /model` 선택 가능한 모델과 현재 `selected`. 항목은 `id`, `provider`(`openai`/`anthropic`), `name`, `description`
@@ -70,7 +113,7 @@ audience: frontend
 
 외부 검색은 `POST /api/v1/search`입니다. 본문은 `query`가 필수이고, 선택으로 `max_results`(1–8, 기본 5), `time_range`(`day`/`week`/`month`/`year`), `include_domains`(도메인 배열), `topic`(`general`/`news`)입니다. 정부과제 공고·일정·마감 검색은 `include_domains`가 비어 있으면 `iris.go.kr`만 조회합니다. 교내 마감이나 산학협력단 내부 마감을 검색어에 적으면 도메인을 좁히지 않습니다. 응답은 `query`와 `results`이고, 항목은 `title`, `url`, `content`, `score`입니다. 워크스페이스에 저장하지 않습니다. 같은 API가 MCP 도구로도 열립니다. 업무 대화에서는 고정 스킬 `web_search`가 `web_search` 도구로 이 검색을 하고, 페이지가 필요하면 생성 초안을 만듭니다.
 
-대화 목록 항목은 `id`, `workspace_id`, `database_slug`, `preview`, `created_at`, `updated_at`입니다. 상세는 여기에 `messages`, `proposed_actions`가 있습니다. 메시지는 `id`, `role`(`user`/`assistant`), `content`, `created_at`입니다. 초안은 `id`, `kind`, `status`(`pending`/`confirmed`/`rejected`), `payload`, `result`입니다. 메시지 전송 응답은 `message`, `proposed_actions`입니다. 확정 응답은 `message`, `proposed_actions`, `records`, `skills`, `mails`, `estimates`입니다. `message`는 확정 사실을 적은 도우미 문장이고, 대화 기록과 목록 `preview`에 남습니다. `records` 항목은 `action_id`, `record_id`, `database_id`, `title`입니다. `database_id`로 해당 데이터베이스의 레코드 목록 캐시만 무효화할 수 있습니다. `skills` 항목은 `action_id`, `skill_id`, `name`입니다. `mails` 항목은 `action_id`, `sender`, `to`, `cc`, `bcc`, `subject`입니다. `estimates` 항목은 `action_id`, `filename`, `content_type`, `supply_amount`, `vat`, `total`, `draft`, `docx_base64`입니다. `draft`는 견적서 편집 폼에 다시 넣는 초안입니다. 해당 종류가 없으면 빈 배열입니다. 확정된 견적서의 같은 값은 초안 `result`에도 남습니다.
+대화 목록 항목은 `id`, `workspace_id`, `database_slug`, `preview`, `created_at`, `updated_at`입니다. 상세는 여기에 `messages`, `proposed_actions`, `skill`, `collected`, `asking`이 있습니다. 메시지는 `id`, `role`(`user`/`assistant`), `content`, `created_at`입니다. 초안은 `id`, `kind`, `status`(`pending`/`confirmed`/`rejected`), `payload`, `result`입니다. 메시지 전송 응답은 `message`, `proposed_actions`, `skill`, `collected`, `asking`입니다. 확정 응답은 `message`, `proposed_actions`, `records`, `skills`, `mails`, `estimates`입니다. `message`는 확정 사실을 적은 도우미 문장이고, 대화 기록과 목록 `preview`에 남습니다. `records` 항목은 `action_id`, `record_id`, `database_id`, `title`입니다. `database_id`로 해당 데이터베이스의 레코드 목록 캐시만 무효화할 수 있습니다. `skills` 항목은 `action_id`, `skill_id`, `name`입니다. `mails` 항목은 `action_id`, `sender`, `to`, `cc`, `bcc`, `subject`입니다. `estimates` 항목은 `action_id`, `filename`, `content_type`, `supply_amount`, `vat`, `total`, `draft`, `docx_base64`입니다. `draft`는 견적서 편집 폼에 다시 넣는 초안입니다. 해당 종류가 없으면 빈 배열입니다. 확정된 견적서의 같은 값은 초안 `result`에도 남습니다.
 
 스킬 목록 항목은 `id`, `workspace_id`, `name`, `description`, `body`, `source`(`bundled`/`user`), `enabled`, `created_at`, `updated_at`입니다. 고정 스킬은 `enabled`가 true이고 시각은 `null`입니다. 생성 본문은 `workspace_id`, `name`, `description`, `body`, `enabled`입니다.
 
@@ -82,6 +125,7 @@ audience: frontend
 - 보내기 전에 문장이 비었는지 확인한다.
 - 출근 생성·수정 응답은 저장된 사실로 보여 준다. 그 외 응답 문구는 초안일 수 있다는 안내와 함께 보여 준다.
 - 같은 `session_id`로 이어서 보내고, 재진입 때는 상세 조회로 메시지를 복원한다.
+- 가이드 패널은 메시지 응답마다 `skill`, `collected`, `asking`으로 다시 그리고, 재진입 때는 상세 조회의 같은 세 값으로 복원한다. `collected`는 병합하지 않고 통째로 교체한다.
 - 대화 삭제는 `DELETE /session/{session_id}`만 호출하고, 204이면 목록에서 뺀다.
 - `proposed_actions`가 `pending`일 때만 확정 버튼을 띄운다. 출근 생성·수정은 `confirmed`로 오므로 버튼을 띄우거나 confirm을 다시 호출하지 않는다. 문장은 응답 `message`를 그대로 쓴다.
 - 확정에 성공하면 응답 `message`를 대화 끝에 붙이고, 해당 영역의 표 조회를 다시 불러온다. 스킬 초안이면 스킬 목록을 다시 불러온다. 메일 발송 초안이면 `mails` 결과를 보여 준다. 견적서 초안이면 `estimates`의 `draft`와 `docx_base64`로 미리보기 편집을 연다. 확정 전에는 파일이 없다고 보여 준다. PDF 다운로드와 메일 보내기는 견적서 API를 사용자가 누를 때만 호출한다.

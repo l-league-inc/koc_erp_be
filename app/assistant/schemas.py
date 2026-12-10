@@ -57,12 +57,20 @@ class ProposedActionResponseSchema(Schema):
     result: dict
 
 
-class SessionDetailSchema(SessionResponseSchema):
+class GuideStateSchema(Schema):
+    """업무 가이드 패널 상태입니다."""
+
+    skill: Optional[str] = None
+    collected: dict[str, Any] = {}
+    asking: list[str] = []
+
+
+class SessionDetailSchema(SessionResponseSchema, GuideStateSchema):
     messages: list[MessageResponseSchema]
     proposed_actions: list[ProposedActionResponseSchema]
 
 
-class MessageResultSchema(Schema):
+class MessageResultSchema(GuideStateSchema):
     message: MessageResponseSchema
     proposed_actions: list[ProposedActionResponseSchema]
 

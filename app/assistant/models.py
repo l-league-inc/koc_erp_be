@@ -25,6 +25,22 @@ class AgentSession(CommonModel):
         default="",
         help_text="비어 있으면 전체 영역",
     )
+    guide_skill = models.CharField(
+        max_length=50,
+        blank=True,
+        default="",
+        help_text="업무 가이드: 마지막으로 처리 중이던 고정 스킬. 비어 있으면 없음",
+    )
+    guide_collected = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="업무 가이드: 지금까지 파악한 값 {속성 slug: 값}",
+    )
+    guide_asking = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="업무 가이드: 마지막 답변에서 되물은 항목 slug 목록",
+    )
 
     def __str__(self) -> str:
         return f"{self.user_id}:{self.workspace_id}"

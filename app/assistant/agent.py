@@ -9,7 +9,7 @@ from django.db.models import OuterRef, Subquery
 from django.utils import timezone
 from ninja.errors import HttpError
 
-from assistant import llm, skillbook
+from assistant import guide, llm, skillbook
 from assistant.web_search import TOOL as _WEB_SEARCH_TOOL
 from assistant.web_search import search_web
 from assistant.models import AgentMessage, AgentSession, ProposedAction
@@ -372,6 +372,7 @@ _TOOLS = [
         },
     },
     _WEB_SEARCH_TOOL,
+    guide.TOOL,
 ]
 
 
@@ -499,6 +500,7 @@ def get_session_detail(user, session_id: int) -> dict[str, Any]:
     detail["proposed_actions"] = [
         serialize_action(action) for action in session.proposed_actions.order_by("id")
     ]
+    detail.update(guide.current(session).as_dict())
     return detail
 
 
@@ -767,6 +769,7 @@ def _system_prompt(session: AgentSession, user) -> str:
         "견적서 파일은 propose_create_estimate만 씁니다. 행 금액과 합계는 넣지 않습니다. "
         "확정 결과는 미리보기이며, PDF를 받았거나 메일을 보냈다고 말하지 않습니다.\n"
         f"{catalog}\n\n"
+        f"{guide.prompt_section(session)}\n\n"
         f"{_action_ledger(session)}"
     )
 
@@ -887,7 +890,7 @@ def _clock_in_self(user, session: AgentSession, text: str) -> dict[str, Any] | N
     if existing is not None:
         title = str(existing.get("title") or "")
         answer = f"오늘 출근은 이미 있습니다. 레코드 {existing['id']} {title}."
-        return _reply(session, answer, [])
+        return _reply(session, answer, [], guide.GuideTurn(viewed_skill="attendance"))
     moment = timezone.now()
     if timezone.is_aware(moment):
         moment = timezone.make_naive(moment)
@@ -916,17 +919,25 @@ def _clock_in_self(user, session: AgentSession, text: str) -> dict[str, Any] | N
     return _reply(session, _immediate_saved_notice(created), created)
 
 
-def _reply(session: AgentSession, answer: str, created: list[int]) -> dict[str, Any]:
+def _reply(
+    session: AgentSession,
+    answer: str,
+    created: list[int],
+    turn: guide.GuideTurn | None = None,
+) -> dict[str, Any]:
     message = AgentMessage.objects.create(
         session=session,
         role=AgentMessage.Role.ASSISTANT,
         content=answer,
     )
-    session.save(update_fields=["updated_at"])
-    actions = ProposedAction.objects.filter(id__in=created).order_by("id")
+    actions = list(ProposedAction.objects.filter(id__in=created).order_by("id"))
+    state = guide.resolve(guide.current(session), turn or guide.GuideTurn(), actions)
+    guide.save(session, state)
+    session.save(update_fields=["guide_skill", "guide_collected", "guide_asking", "updated_at"])
     return {
         "message": serialize_message(message),
         "proposed_actions": [serialize_action(action) for action in actions],
+        **state.as_dict(),
     }
 
 
@@ -1338,6 +1349,7 @@ def send_message(user, session_id: int, content: str, model: str = "") -> dict[s
         *_history(session),
     ]
     created: list[int] = []
+    guide_turn = guide.GuideTurn()
     answer = ""
     stock_error = ""
     chosen = llm.use_model(user, model)
@@ -1345,6 +1357,13 @@ def send_message(user, session_id: int, content: str, model: str = "") -> dict[s
         result = llm.complete(messages, _TOOLS, model=chosen)
         if not result["tool_calls"]:
             answer = result["content"].strip() or "요청을 확인했습니다."
+            break
+        guide_only = all(call["name"] == guide.TOOL_NAME for call in result["tool_calls"])
+        if guide_only and result["content"].strip():
+            # 답변과 가이드 보고가 함께 왔으면 한 차례 더 부르지 않습니다.
+            for call in result["tool_calls"]:
+                guide_turn.report(call["arguments"])
+            answer = result["content"].strip()
             break
         turn = {
             "role": "assistant",
@@ -1356,7 +1375,12 @@ def send_message(user, session_id: int, content: str, model: str = "") -> dict[s
         messages.append(turn)
         for call in result["tool_calls"]:
             try:
-                output = _dispatch(session, user, call["name"], call["arguments"], created)
+                if call["name"] == guide.TOOL_NAME:
+                    output = guide_turn.report(call["arguments"])
+                else:
+                    output = _dispatch(session, user, call["name"], call["arguments"], created)
+                    if call["name"] == "view_skill":
+                        guide_turn.viewed(call["arguments"].get("name"))
             except HttpError as exc:
                 output = {"error": exc.message}
                 if exc.message.startswith("보유 재고를 초과하는 출고입니다"):
@@ -1388,7 +1412,7 @@ def send_message(user, session_id: int, content: str, model: str = "") -> dict[s
     saved_notice = _immediate_saved_notice(created)
     if saved_notice:
         answer = saved_notice
-    return _reply(session, answer, created)
+    return _reply(session, answer, created, guide_turn)
 
 
 def _aligned_payload_values(

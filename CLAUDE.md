@@ -56,3 +56,4 @@ applyTo: "**"
 | [leave_frontend.md](../docs/leave_frontend.md) | 연차 총·잔여 계산, 입사일·회계연도 기준, 사용일수 미리보기, 오전·오후 반차, 휴가 신청·승인, 대표 추가 부여 |
 | [dashboard_frontend.md](../docs/dashboard_frontend.md) | 홈 대시보드: 출근·휴가 인원, 확인이 필요한 항목, 최근 활동, 메일 요약·긴급 메일, 임직원 연차 |
 | [approval_frontend.md](../docs/approval_frontend.md) | 출장·지출·구매 신청, 결재 대기 목록, 승인·반려(휴가·야근 포함), 반려 사유 |
+| [notice_frontend.md](../docs/notice_frontend.md) | 공지사항 쓰기 권한, 고정, 읽음 처리·집계, 안 읽은 수, 전 직원 알림 |

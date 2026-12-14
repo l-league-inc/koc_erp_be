@@ -1,8 +1,10 @@
 from django.contrib import admin
+from django.db.models import DateTimeField, Value
+from django.db.models.functions import Coalesce
+from django.utils import timezone
 from django.utils.html import format_html
-from asgiref.sync import async_to_sync
 from notice.models import Notice
-from notice.utils import make_notitication_from_notice
+from notice.utils import send_notice_notifications
 
 
 @admin.register(Notice)
@@ -22,6 +24,7 @@ class NoticeAdmin(admin.ModelAdmin):
         "type",
         "render",
         "hidden",
+        "is_pinned",
         "is_notification_sent",
         "created_at",
         "updated_at",
@@ -49,15 +52,31 @@ class NoticeAdmin(admin.ModelAdmin):
         "updated_at",
         "view_count",
         "is_notification_sent",
+        "published_at",
     ]
 
     fieldsets = (
         ("기본 정보", {"fields": ("title", "type", "content", "render")}),
-        ("작성자 및 설정", {"fields": ("user", "hidden", "is_notification_sent")}),
+        (
+            "작성자 및 설정",
+            {
+                "fields": (
+                    "user",
+                    "hidden",
+                    "is_pinned",
+                    "require_confirm",
+                    "send_notification",
+                    "is_notification_sent",
+                )
+            },
+        ),
         ("통계", {"fields": ("view_count",), "classes": ("collapse",)}),
         (
             "생성/수정 일시",
-            {"fields": ("created_at", "updated_at"), "classes": ("collapse",)},
+            {
+                "fields": ("published_at", "created_at", "updated_at"),
+                "classes": ("collapse",),
+            },
         ),
     )
 
@@ -155,7 +174,11 @@ class NoticeAdmin(admin.ModelAdmin):
 
     def show_notices(self, request, queryset):
         """공지 공개하기"""
-        updated = queryset.update(hidden=False)
+        # update()는 save()를 거치지 않으므로 게시일을 여기서 채웁니다.
+        now = Value(timezone.now(), output_field=DateTimeField())
+        updated = queryset.update(
+            hidden=False, published_at=Coalesce("published_at", now)
+        )
         self.message_user(request, f"{updated}개의 공지를 공개 처리했습니다.")
 
     show_notices.short_description = "선택된 공지 공개하기"
@@ -167,23 +190,15 @@ class NoticeAdmin(admin.ModelAdmin):
         already_sent_count = 0
 
         for notice in queryset:
-            updated_fields = []
-
             if notice.hidden:
                 notice.hidden = False
-                updated_fields.append("hidden")
+                notice.save(update_fields=["hidden", "updated_at"])
                 published_count += 1
 
-            if notice.hidden is False and notice.is_notification_sent is False:
-                async_to_sync(make_notitication_from_notice)(notice)
-                notice.is_notification_sent = True
-                updated_fields.append("is_notification_sent")
+            if send_notice_notifications(notice):
                 notification_sent_count += 1
-            elif notice.is_notification_sent:
+            else:
                 already_sent_count += 1
-
-            if updated_fields:
-                notice.save(update_fields=updated_fields)
 
         self.message_user(
             request,

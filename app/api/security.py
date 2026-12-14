@@ -132,6 +132,12 @@ admin_auth = AdminAuth()
 class UserManagerAuth(ActiveUserAuth):
     """시스템 관리자이거나 어느 워크스페이스의 owner/admin인 사용자만 통과시킵니다."""
 
+    denied_message = "유저를 등록할 권한이 없습니다."
+
+    def workspace_filter(self) -> dict[str, Any]:
+        """owner/admin 역할을 인정할 워크스페이스 조건입니다."""
+        return {}
+
     async def authenticate(self, request, token):
         user = await super().authenticate(request, token)
         if user is None:
@@ -144,13 +150,35 @@ class UserManagerAuth(ActiveUserAuth):
         is_manager = await WorkspaceMember.objects.filter(
             user=user,
             role__in=[WorkspaceMember.Role.OWNER, WorkspaceMember.Role.ADMIN],
+            **self.workspace_filter(),
         ).aexists()
         if not is_manager:
-            raise HttpError(403, "유저를 등록할 권한이 없습니다.")
+            raise HttpError(403, self.denied_message)
         return user
 
 
 manager_auth = UserManagerAuth()
+
+
+class NoticeManagerAuth(UserManagerAuth):
+    """시스템 관리자이거나 회사 기본 워크스페이스의 owner/admin인 사용자만 통과시킵니다.
+
+    공지는 전 직원에게 갑니다. 워크스페이스는 누구나 만들어 owner가 될 수 있으므로
+    다른 워크스페이스의 역할은 인정하지 않습니다.
+    """
+
+    denied_message = "공지를 관리할 권한이 없습니다."
+
+    def workspace_filter(self) -> dict[str, Any]:
+        from workspace.seed import WORKSPACE_SLUG
+
+        return {
+            "workspace__slug": WORKSPACE_SLUG,
+            "workspace__deleted_at__isnull": True,
+        }
+
+
+notice_manager_auth = NoticeManagerAuth()
 
 
 class WithdrawAuth(JWTAuth):

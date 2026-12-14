@@ -1,18 +1,22 @@
-from ninja import Router, Query
-from ninja.pagination import paginate
-from api.security import admin_auth
-from notice.inbound import NoticeCreateSchema, NoticeUpdateSchema, NoticeFilterSchema
-from notice.outbound import NoticeResponseSchema
 from typing import List
-from asgiref.sync import sync_to_async
-from notice.models import Notice
-from notice.utils import (
-    get_notice_admin_by_id,
-    get_notice_by_id,
-    make_notitication_from_notice,
-)
-from django.db.models import F
 
+from asgiref.sync import sync_to_async
+from ninja import Query, Router
+from ninja.pagination import paginate
+
+from api.security import jwt_auth, notice_manager_auth
+from notice import utils
+from notice.inbound import (
+    NoticeAdminFilterSchema,
+    NoticeCreateSchema,
+    NoticeFilterSchema,
+    NoticeUpdateSchema,
+)
+from notice.outbound import (
+    NoticeReadResponseSchema,
+    NoticeResponseSchema,
+    NoticeUnreadCountSchema,
+)
 
 router = Router(tags=["Notice"])
 
@@ -20,37 +24,31 @@ router = Router(tags=["Notice"])
 @router.get(
     "/admin",
     summary="[A] 관리자 공지사항 목록",
-    description="공지사항 목록을 조회합니다.",
+    description=(
+        "비공개를 포함한 공지사항 목록입니다. 고정 공지가 먼저, 그다음 최신순입니다. "
+        "임시 저장 수는 hidden=true로 조회한 totalCnt입니다."
+    ),
     response=List[NoticeResponseSchema],
-    auth=admin_auth,
+    auth=notice_manager_auth,
 )
 @paginate
-async def get_admin_notices(request, filters: NoticeFilterSchema = Query(...)):
-    @sync_to_async
-    def get_admin_notices():
-        queryset = Notice.objects.all().order_by("-created_at")
-        queryset = filters.filter(queryset)
-        return queryset
-
-    notices = await get_admin_notices()
-
-    return notices
+async def get_admin_notices(request, filters: NoticeAdminFilterSchema = Query(...)):
+    notices = await sync_to_async(utils.list_admin_notices)(request.auth)
+    return filters.filter(notices)
 
 
 @router.post(
     "/admin",
     summary="[A] 관리자 공지사항 생성",
-    description="공지사항을 생성합니다.",
+    description=(
+        "공지사항을 생성합니다. hidden=true면 임시 저장이고, 공개로 만들면 "
+        "send_notification이 true일 때 전 직원에게 알림을 보냅니다."
+    ),
     response={201: NoticeResponseSchema},
-    auth=admin_auth,
+    auth=notice_manager_auth,
 )
 async def create_notice(request, payload: NoticeCreateSchema):
-    notice = await Notice.objects.acreate(**payload.dict())
-    if notice.hidden is False and notice.is_notification_sent is False:
-        await make_notitication_from_notice(notice)
-        notice.is_notification_sent = True
-        await notice.asave(update_fields=["is_notification_sent"])
-    return 201, notice
+    return 201, await sync_to_async(utils.create_notice)(request.auth, payload.dict())
 
 
 @router.get(
@@ -58,32 +56,25 @@ async def create_notice(request, payload: NoticeCreateSchema):
     summary="[A] 관리자 공지사항 상세 조회",
     description="공지사항 상세를 조회합니다.",
     response={200: NoticeResponseSchema},
-    auth=admin_auth,
+    auth=notice_manager_auth,
 )
 async def get_admin_notice(request, notice_id: int):
-    notice = await get_notice_admin_by_id(notice_id)
-    return notice
+    return await sync_to_async(utils.get_admin_notice)(request.auth, notice_id)
 
 
 @router.patch(
     "/admin/{notice_id}",
     summary="[A] 관리자 공지사항 수정",
-    description="공지사항을 수정합니다.",
+    description=(
+        "공지사항을 수정합니다. 비공개에서 공개로 바꾸면 send_notification이 true일 때 "
+        "전 직원에게 알림을 보냅니다. 알림은 공지마다 한 번만 갑니다."
+    ),
     response={200: NoticeResponseSchema},
-    auth=admin_auth,
+    auth=notice_manager_auth,
 )
 async def update_notice(request, notice_id: int, payload: NoticeUpdateSchema):
-    notice = await get_notice_admin_by_id(notice_id)
     data = payload.dict(exclude_unset=True)
-    for key, value in data.items():
-        setattr(notice, key, value)
-    await notice.asave()
-    # hidden이 True -> False로 변경되어 공개되었고, 아직 알림이 전송되지 않은 경우 알림 생성
-    if notice.hidden is False and notice.is_notification_sent is False:
-        await make_notitication_from_notice(notice)
-        notice.is_notification_sent = True
-        await notice.asave(update_fields=["is_notification_sent"])
-    return notice
+    return await sync_to_async(utils.update_notice)(request.auth, notice_id, data)
 
 
 @router.delete(
@@ -91,47 +82,57 @@ async def update_notice(request, notice_id: int, payload: NoticeUpdateSchema):
     summary="[A] 관리자 공지사항 삭제",
     description="공지사항을 삭제합니다.",
     response={204: None},
-    auth=admin_auth,
+    auth=notice_manager_auth,
 )
 async def delete_notice(request, notice_id: int):
-    notice = await get_notice_admin_by_id(notice_id)
-    await notice.adelete()
+    await sync_to_async(utils.delete_notice)(request.auth, notice_id)
     return 204, None
 
 
 @router.get(
     "",
     summary="[C] 공지사항 목록",
-    description="공지사항 목록을 조회합니다.",
+    description=(
+        "공개된 공지사항 목록입니다. 고정 공지가 먼저, 그다음 최신순입니다. "
+        "비공개 공지는 나오지 않습니다."
+    ),
     response=List[NoticeResponseSchema],
+    auth=jwt_auth,
 )
 @paginate
 async def get_notices(request, filters: NoticeFilterSchema = Query(...)):
-    @sync_to_async
-    def get_notices():
-        queryset = Notice.objects.filter(hidden=False).order_by("-created_at")
-        queryset = filters.filter(queryset)
-        return queryset
+    notices = await sync_to_async(utils.list_notices)(request.auth)
+    return filters.filter(notices)
 
-    notices = await get_notices()
 
-    return notices
+@router.get(
+    "/unread-count",
+    summary="[C] 안 읽은 공지사항 수",
+    description="로그인한 사용자가 아직 읽지 않은 공개 공지 수입니다.",
+    response=NoticeUnreadCountSchema,
+    auth=jwt_auth,
+)
+async def get_unread_notice_count(request):
+    return {"unread_count": await sync_to_async(utils.count_unread)(request.auth)}
 
 
 @router.get(
     "/{notice_id}",
     summary="[C] 공지사항 상세 조회",
-    description="공지사항 상세를 조회합니다.",
+    description="공지사항 상세를 조회합니다. 읽음 처리는 따로 호출합니다.",
     response={200: NoticeResponseSchema},
+    auth=jwt_auth,
 )
 async def get_notice(request, notice_id: int):
+    return await sync_to_async(utils.view_notice)(request.auth, notice_id)
 
-    notice = await get_notice_by_id(notice_id)
 
-    @sync_to_async
-    def increase_view_count():
-        Notice.objects.filter(id=notice_id).update(view_count=F("view_count") + 1)
-
-    await increase_view_count()
-
-    return notice
+@router.post(
+    "/{notice_id}/read",
+    summary="[C] 공지사항 읽음 처리",
+    description="공지사항을 읽음 처리합니다. 여러 번 불러도 결과가 같습니다.",
+    response=NoticeReadResponseSchema,
+    auth=jwt_auth,
+)
+async def read_notice(request, notice_id: int):
+    return await sync_to_async(utils.mark_read)(request.auth, notice_id)

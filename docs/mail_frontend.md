@@ -31,6 +31,7 @@ Daum은 `imap.daum.net:993`(SSL), `smtp.daum.net:465`(SSL)입니다. Naver는 `i
 - `GET /messages` 목록. 쿼리 `folder`(기본 `INBOX`), `limit`(기본 20, 최대 50), `unread_only`
 - `GET /messages/{uid}` 본문, 원본 HTML·텍스트, 첨부 목록. 쿼리 `folder`
 - `GET /messages/{uid}/attachments/{part_id}` 첨부 원본 파일. 쿼리 `folder`
+- `folder`는 메일 서버의 폴더 이름입니다. 공백과 한글은 URL 인코딩만 해서 그대로 보냅니다(`Sent%20Messages`). 서버에 없는 폴더는 400 `메일함 폴더를 열 수 없습니다.`입니다.
 - `POST /send` 즉시 발송
 
 ### 계정 등록

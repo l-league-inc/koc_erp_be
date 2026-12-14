@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import email
 import imaplib
 import mimetypes
@@ -202,6 +203,37 @@ def _imap_login(username: str, password: str, server: MailServer) -> imaplib.IMA
         raise HttpError(502, "메일 서버에 연결할 수 없습니다.") from exc
 
 
+def _mailbox_name(folder: str) -> str:
+    """폴더 이름을 IMAP 인자로 바꿉니다. imaplib은 따옴표를 붙이지 않아 공백이 있으면 명령이 깨집니다."""
+    if any(ord(char) < 32 or ord(char) == 127 for char in folder):
+        raise HttpError(400, "메일함 폴더 이름이 올바르지 않습니다.")
+    name = folder
+    if not folder.isascii():
+        # 한글 이름은 수정된 UTF-7입니다(RFC 3501 5.1.3). 이미 변환된 ASCII 이름은 그대로 둡니다.
+        name = re.sub(
+            r"[^\x20-\x7e]+",
+            lambda match: "&"
+            + base64.b64encode(match.group().encode("utf-16-be")).decode("ascii").rstrip("=").replace("/", ",")
+            + "-",
+            folder.replace("&", "&-"),
+        )
+    escaped = name.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def _open_folder(client: imaplib.IMAP4_SSL, folder: str) -> None:
+    """폴더를 읽기 전용으로 엽니다. 서버가 이름을 거절하면 400, 연결이 끊기면 502입니다."""
+    mailbox = _mailbox_name(folder)
+    try:
+        status, _ = client.select(mailbox, readonly=True)
+    except (imaplib.IMAP4.abort, OSError) as exc:
+        raise HttpError(502, "메일 서버에 연결할 수 없습니다.") from exc
+    except imaplib.IMAP4.error as exc:
+        raise HttpError(400, "메일함 폴더를 열 수 없습니다.") from exc
+    if status != "OK":
+        raise HttpError(400, "메일함 폴더를 열 수 없습니다.")
+
+
 def _close_smtp(client: smtplib.SMTP | None) -> None:
     if client is None:
         return
@@ -345,9 +377,7 @@ def list_messages(
     limit = max(1, min(int(limit or 20), 50))
     client = _imap_login(username, password, server)
     try:
-        status, _ = client.select(folder, readonly=True)
-        if status != "OK":
-            raise HttpError(400, "메일함 폴더를 열 수 없습니다.")
+        _open_folder(client, folder)
         criteria = "UNSEEN" if unread_only else "ALL"
         status, data = client.uid("search", None, criteria)
         if status != "OK":
@@ -418,9 +448,7 @@ def _fetch_raw(
         raise HttpError(400, "메일 uid가 올바르지 않습니다.")
     client = _imap_login(username, password, server)
     try:
-        status, _ = client.select(folder, readonly=True)
-        if status != "OK":
-            raise HttpError(400, "메일함 폴더를 열 수 없습니다.")
+        _open_folder(client, folder)
         status, fetched = client.uid("fetch", str(uid), "(FLAGS BODY.PEEK[])")
         if status != "OK" or not fetched or fetched[0] is None:
             raise HttpError(404, "메일을 찾을 수 없습니다.")

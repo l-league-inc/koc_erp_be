@@ -1,10 +1,11 @@
+import imaplib
+import smtplib
 from unittest.mock import MagicMock, patch
 
-import smtplib
 from django.test import SimpleTestCase
 from ninja.errors import HttpError
 
-from mail.daum import _smtp_login, send_message
+from mail.daum import _smtp_login, get_message, list_messages, send_message
 from mail.servers import DAUM, NAVER
 
 
@@ -79,3 +80,57 @@ class SmtpLoginTests(SimpleTestCase):
             )
         self.assertEqual(daum_sent["sender"], "daumid@daum.net")
         self.assertEqual(naver_sent["sender"], "naverid@naver.com")
+
+
+class MailFolderTests(SimpleTestCase):
+    def imap(self, **select) -> MagicMock:
+        client = MagicMock()
+        client.select.configure_mock(**(select or {"return_value": ("OK", [b"0"])}))
+        client.uid.return_value = ("OK", [b""])
+        return client
+
+    def opened(self, folder: str) -> str:
+        client = self.imap()
+        with patch("mail.daum._imap_login", return_value=client):
+            list_messages("user", "secret", DAUM, folder=folder)
+        return client.select.call_args.args[0]
+
+    def test_folder_name_is_quoted(self):
+        self.assertEqual(self.opened("INBOX"), '"INBOX"')
+        self.assertEqual(self.opened("Sent Messages"), '"Sent Messages"')
+        self.assertEqual(self.opened('a"b\\c'), '"a\\"b\\\\c"')
+
+    def test_korean_folder_name_uses_imap_utf7(self):
+        # RFC 3501 5.1.3의 예시와 같은 변환입니다.
+        self.assertEqual(self.opened("台北"), '"&U,BTFw-"')
+        self.assertEqual(self.opened("보낸 메일&함"), '"&vPSwuA- &ulTHfA-&-&1Wg-"')
+        self.assertEqual(self.opened("&U,BTFw-"), '"&U,BTFw-"')
+
+    def test_control_characters_never_reach_the_server(self):
+        client = self.imap()
+        with patch("mail.daum._imap_login", return_value=client):
+            with self.assertRaises(HttpError) as raised:
+                list_messages("user", "secret", DAUM, folder="INBOX\r\nA1 DELETE INBOX")
+        self.assertEqual(raised.exception.status_code, 400)
+        client.select.assert_not_called()
+
+    def test_rejected_folder_is_400_for_list_and_detail(self):
+        error = imaplib.IMAP4.error("EXAMINE command error: BAD [b'EXAMINE failed. Illegal arguments.']")
+        for select in ({"side_effect": error}, {"return_value": ("NO", [b"no such mailbox"])}):
+            client = self.imap(**select)
+            with patch("mail.daum._imap_login", return_value=client):
+                for call in (
+                    lambda: list_messages("user", "secret", DAUM, folder="없는 폴더"),
+                    lambda: get_message("user", "secret", "7", DAUM, folder="없는 폴더"),
+                ):
+                    with self.assertRaises(HttpError) as raised:
+                        call()
+                    self.assertEqual(raised.exception.status_code, 400)
+            self.assertEqual(client.logout.call_count, 2)
+
+    def test_dropped_connection_is_502(self):
+        client = self.imap(side_effect=imaplib.IMAP4.abort("socket error: EOF"))
+        with patch("mail.daum._imap_login", return_value=client):
+            with self.assertRaises(HttpError) as raised:
+                list_messages("user", "secret", DAUM)
+        self.assertEqual(raised.exception.status_code, 502)

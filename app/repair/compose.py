@@ -30,7 +30,7 @@ def draft_from_instruction(user, instruction: str, model: str = "") -> RepairDra
                 "role": "system",
                 "content": (
                     "당신은 KOC 수리내역서 작성자입니다. JSON으로만 답합니다. "
-                    f"오늘은 {timezone.localdate().isoformat()}입니다. 연도를 말하지 않은 날짜는 오늘과 가장 가까운 지난 날짜입니다. "
+                    f"오늘은 {timezone.now().date().isoformat()}입니다. 연도를 말하지 않은 날짜는 오늘과 가장 가까운 지난 날짜입니다. "
                     "사용자가 말하지 않은 거래처, 부서, 날짜, 일련번호, 부품, 조치 내용을 만들지 않습니다. 말하지 않은 값은 null입니다. "
                     "문서번호와 재고 수량은 넣지 않습니다. "
                     "키는 client, department, product_name, product_code, received_on, completed_on, devices입니다. "

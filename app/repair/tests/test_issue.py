@@ -321,6 +321,17 @@ class ApiTests(RepairFixture, TestCase):
         docx = await self.client.get(f"{path}/docx", headers=self.headers(self.member))
         self.assertEqual(docx.status_code, 409)
 
+    async def test_preview_from_instruction(self):
+        parsed = example_draft().model_dump(mode="json")
+        with patch("repair.compose.llm.complete_json", return_value=parsed):
+            preview = await self.post(
+                "/documents/from-instruction/json",
+                {"workspace_id": self.workspace.id, "instruction": "인천운영팀 수리내역서 작성해줘"},
+            )
+        self.assertEqual(preview.status_code, 200, preview.content)
+        self.assertEqual(preview.json()["draft"]["department"], "인천운영팀")
+        self.assertEqual(preview.json()["unmatched"], [])
+
     async def test_shortage_lists_items(self):
         draft = self.one(PartInput(name="PCB", qty=7)).model_dump(mode="json")
         body = {"workspace_id": self.workspace.id, "request_id": uuid.uuid4().hex, "draft": draft}

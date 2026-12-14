@@ -1,7 +1,9 @@
 import shutil
 import unittest
 import zipfile
+from datetime import datetime
 from io import BytesIO
+from unittest.mock import patch
 
 from django.test import SimpleTestCase
 from docx import Document
@@ -9,7 +11,7 @@ from pypdf import PdfReader
 
 from estimate.formio import load_document
 from estimate.pdf import render_pdf
-from repair.compose import draft_from_payload
+from repair.compose import draft_from_instruction, draft_from_payload
 from repair.content import build_content
 from repair.errors import RepairError
 from repair.formio import EXAMPLE_PATH, FORM_PATH
@@ -127,3 +129,17 @@ class PayloadTests(SimpleTestCase):
     def test_missing_date_is_named(self):
         with self.assertRaisesMessage(RepairError, "완료일자가 필요합니다."):
             draft_from_payload({**self.payload(), "completed_on": None})
+
+    def test_instruction_tells_the_model_todays_date(self):
+        with (
+            patch("repair.compose.timezone.now", return_value=datetime(2026, 9, 20, 8, 0)),
+            patch("repair.compose.llm.use_model", return_value="gpt-6-luna"),
+            patch("repair.compose.llm.complete_json", return_value=self.payload()) as complete_json,
+        ):
+            draft = draft_from_instruction(object(), "LP1 PCB 교체 수리내역서 작성해줘")
+        self.assertIn("오늘은 2026-09-20입니다.", complete_json.call_args.args[0][0]["content"])
+        self.assertEqual(draft.devices[0].serial, "LP1")
+
+    def test_empty_instruction_is_rejected(self):
+        with self.assertRaisesMessage(RepairError, "지시가 필요합니다."):
+            draft_from_instruction(object(), "  ")

@@ -20,8 +20,10 @@ SERVER_INSTRUCTIONS = (
     "퇴사·복직, 멤버 역할, 연차 부여·기준 변경, 삭제, 결제, 로그인은 이 연결로 할 수 없습니다. 앱에서 하도록 안내합니다.\n"
     "출근 등록은 attendance_clock_in, 퇴근 등록은 attendance_clock_out, 야근은 overtime_request, 휴가는 leave_request, "
     "출장은 trip_request, 지출은 expense_request, 구매는 purchase_request를 씁니다. 출퇴근 시각은 서버가 정합니다.\n"
-    "메일: mail_send와 estimate_send는 실제로 외부에 메일을 보냅니다. 받는 사람, 제목, 본문을 보여 주고 확인을 받은 뒤 한 번만 부릅니다.\n"
+    "메일: mail_send, estimate_send, repair_send는 실제로 외부에 메일을 보냅니다. 받는 사람, 제목, 본문을 보여 주고 확인을 받은 뒤 한 번만 부릅니다.\n"
     "견적: 미리보기는 estimate_draft의 docx_base64와 draft, PDF는 estimate_pdf의 pdf_base64입니다. 합계는 서버가 계산한 값을 씁니다.\n"
+    "수리내역서: repair_draft로 미리보기와 재고 차감 예정(stock)을 보여 주고 확인을 받은 뒤 repair_issue를 한 번만 부릅니다. "
+    "발급하면 교체 부품이 재고에서 빠지므로 재고 quantity를 따로 고치지 않습니다. 발급 취소는 앱에서 합니다.\n"
     "회사 문서는 document_search로 찾고 document_get의 extracted_text로 읽습니다. 미디어 종류는 media_kind로 고릅니다.\n"
     "쓰기 도구가 실패하면 자동으로 다시 부르지 않고 오류 문구를 사용자에게 전합니다."
 )

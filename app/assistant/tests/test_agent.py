@@ -20,7 +20,7 @@ from assistant.models import AgentSession, ProposedAction, Skill
 from user.utils import get_access_token
 from workspace.models import Database, Property, Record, RecordActivity, Workspace
 from workspace.seed import seed_koc_workspace
-from workspace.utils import create_record, serialize_record, update_record
+from workspace.utils import create_record, export_values, serialize_record, update_record
 
 User = get_user_model()
 
@@ -1311,6 +1311,75 @@ class AgentApiTests(TestCase):
         self.assertEqual(document["supply_amount"], 616000)
         self.assertTrue(base64.b64decode(document["docx_base64"]).startswith(b"PK"))
         self.assertEqual(confirmed.json()["records"], [])
+
+
+    def _repair_stock(self, workspace_id: int, quantity: int) -> int:
+        workspace = Workspace.objects.get(id=workspace_id)
+        database = Database.objects.create(workspace=workspace, name="재고", slug="inventory")
+        Property.objects.create(database=database, name="품목명", slug="title", type=Property.Type.TITLE)
+        Property.objects.create(database=database, name="현재고", slug="quantity", type=Property.Type.NUMBER)
+        saved = create_record(
+            self.user, database.id, {"title": "인버터", "values": {"quantity": quantity}}, "user"
+        )
+        return saved["id"]
+
+    def _quantity(self, record_id: int) -> str:
+        return export_values(Record.objects.get(id=record_id))["quantity"]
+
+    async def test_repair_confirm_issues_and_deducts_stock(self):
+        workspace_id = await self._workspace_id()
+        item_id = await sync_to_async(self._repair_stock)(workspace_id, 3)
+        session = await self.client.post(
+            "/session", json={"workspace_id": workspace_id}, headers=self.headers()
+        )
+        session_id = session.json()["id"]
+        stored = await sync_to_async(AgentSession.objects.get)(id=session_id)
+
+        def arguments(name: str, qty: int) -> dict:
+            return {
+                "client": "LG유플러스",
+                "department": "인천운영팀",
+                "received_on": "2026-09-01",
+                "completed_on": "2026-09-18",
+                "devices": [{"serial": "LP1", "parts": [{"name": name, "action": "교체", "qty": qty}]}],
+            }
+
+        async def propose(name: str, qty: int) -> dict:
+            return await sync_to_async(_dispatch)(
+                stored, self.user, "propose_create_repair", arguments(name, qty), []
+            )
+
+        async def confirm(action: dict):
+            return await self.client.post(
+                f"/session/{session_id}/confirm",
+                json={"action_ids": [action["id"]]},
+                headers=self.headers(),
+            )
+
+        with self.assertRaises(HttpError) as caught:
+            await propose("하네스", 1)
+        self.assertIn("LP1 하네스", caught.exception.message)
+
+        action = await propose("인버터", 1)
+        self.assertEqual(action["kind"], "create_repair")
+        self.assertEqual(action["payload"]["stock"][0]["remaining"], 2)
+        self.assertEqual(await sync_to_async(self._quantity)(item_id), "3")
+        confirmed = await confirm(action)
+        self.assertEqual(confirmed.status_code, 200, confirmed.content)
+        repair = confirmed.json()["repairs"][0]
+        self.assertEqual(repair["document_no"], "ESLP440P AS-2026-09-001")
+        self.assertIn("인버터 -1", confirmed.json()["message"]["content"])
+        self.assertEqual(await sync_to_async(self._quantity)(item_id), "2")
+
+        grown = await propose("인버터", 3)
+        self.assertEqual(grown["payload"]["stock"][0]["shortage"], 1)
+        await sync_to_async(update_record)(self.user, item_id, {"values": {"quantity": 1}}, "user")
+        self.assertEqual((await confirm(grown)).status_code, 409)
+        self.assertEqual(await sync_to_async(self._quantity)(item_id), "1")
+        known = await confirm(await propose("인버터", 3))
+        self.assertEqual(known.status_code, 200, known.content)
+        self.assertIn("부족 2", known.json()["message"]["content"])
+        self.assertEqual(await sync_to_async(self._quantity)(item_id), "0")
 
 
 class EstimateSkillFileTests(SimpleTestCase):

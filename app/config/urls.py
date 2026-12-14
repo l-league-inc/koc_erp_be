@@ -25,6 +25,7 @@ from approval.api import router as approval_router
 from dashboard.api import router as dashboard_router
 from document.api import router as document_router
 from estimate.api import router as estimate_router
+from repair.api import router as repair_router
 from drive.api import router as drive_router
 from mail.api import router as mail_router
 from workspace.api import router as workspace_router
@@ -101,6 +102,7 @@ base_api.add_router("api/v1/document", document_router)
 base_api.add_router("api/v1/mail", mail_router)
 base_api.add_router("api/v1/dashboard", dashboard_router)
 base_api.add_router("api/v1/estimate", estimate_router)
+base_api.add_router("api/v1/repair", repair_router)
 base_api.add_router("api/v1/drive", drive_router)
 
 urlpatterns = [

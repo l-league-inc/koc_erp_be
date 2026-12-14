@@ -29,6 +29,7 @@ _RECORD_SKILLS: dict[str, str] = {
 }
 _KIND_SKILLS: dict[str, str] = {
     ProposedAction.Kind.CREATE_ESTIMATE: "estimate",
+    ProposedAction.Kind.CREATE_REPAIR: "repair",
     ProposedAction.Kind.SEND_MAIL: "mail",
 }
 
@@ -160,7 +161,8 @@ def _draft_values(action: ProposedAction) -> dict[str, Any]:
             values.setdefault("title", payload["title"])
         return _clean_collected(values)
     if action.kind in _KIND_SKILLS:
-        return _clean_collected(payload)
+        # stock은 서버가 계산한 재고 안내라 사용자가 말한 값이 아닙니다.
+        return _clean_collected({key: value for key, value in payload.items() if key != "stock"})
     return {}
 
 
@@ -213,6 +215,7 @@ def prompt_section(session: AgentSession) -> str:
         "레코드 스킬의 키는 get_database_schema의 속성 slug와 title입니다. "
         "관계·사람 칸은 화면에 보일 이름 문자열로 넣습니다. "
         "estimate의 키는 propose_create_estimate 인자 이름이고 장비는 devices 배열에 항목 키로 넣습니다. "
+        "repair의 키는 propose_create_repair 인자 이름이고 장비는 devices, 부품은 그 안의 parts 배열에 넣습니다. "
         "mail의 키는 to, subject, body입니다. "
         "asking은 이번 답변에서 사용자에게 묻는 항목의 키 목록이고, 장비 항목은 part_unit_price처럼 항목 키를 그대로 씁니다. "
         "묻지 않으면 빈 배열입니다. 고정 스킬과 무관한 일로 넘어가면 skill을 빈 문자열로 호출합니다."

@@ -112,6 +112,13 @@ class ConfirmedEstimateSchema(Schema):
     docx_base64: str
 
 
+class ConfirmedRepairSchema(Schema):
+    action_id: int
+    statement_id: int
+    document_no: str
+    stock: list[dict]
+
+
 class ConfirmResultSchema(Schema):
     message: MessageResponseSchema
     proposed_actions: list[ProposedActionResponseSchema]
@@ -119,6 +126,7 @@ class ConfirmResultSchema(Schema):
     skills: list[ConfirmedSkillSchema]
     mails: list[ConfirmedMailSchema] = []
     estimates: list[ConfirmedEstimateSchema] = []
+    repairs: list[ConfirmedRepairSchema] = []
 
 
 class SkillCreateSchema(Schema):

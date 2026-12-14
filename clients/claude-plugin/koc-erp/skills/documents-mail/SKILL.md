@@ -1,9 +1,9 @@
 ---
 name: documents-mail
-description: KOC ERP 회사 문서함 검색·읽기, 메일 조회·발송, 견적서 작성·발송을 할 때 씁니다.
+description: KOC ERP 회사 문서함 검색·읽기, 메일 조회·발송, 견적서 작성·발송, 수리내역서 발급을 할 때 씁니다.
 ---
 
-# 문서·메일·견적
+# 문서·메일·견적·수리내역서
 
 ## 회사 문서
 - `document_search`로 찾고 `document_get`의 `extracted_text`로 내용을 읽습니다. 이미지·음성·영상은 `kind`로 고릅니다.
@@ -17,3 +17,12 @@ description: KOC ERP 회사 문서함 검색·읽기, 메일 조회·발송, 견
 1. `estimate_draft`(또는 말로 지시하면 `estimate_from_instruction`)로 미리보기와 `draft`를 받습니다. 합계는 서버 값입니다.
 2. PDF가 필요하면 같은 `draft`로 `estimate_pdf`를 부릅니다.
 3. 메일로 보낼 때는 받는 사람과 제목을 확인받고 `estimate_send`에 `draft`를 그대로 넣습니다. 한 번만 부릅니다.
+
+## 수리내역서
+발급하면 `교체` 부품이 재고에서 빠집니다. 이 연결로는 취소할 수 없습니다.
+
+1. `repair_draft`(또는 `repair_from_instruction`)로 미리보기, `draft`, `stock`을 받습니다. 교체인지 수정인지 모르면 묻습니다.
+2. `unmatched`가 있으면 `record_query`로 `inventory` 품목을 찾아 사용자에게 확인하고 그 부품의 `item_id`에 넣습니다.
+3. `stock`의 차감 수량과 부족 수량을 보여 주고 확인을 받은 뒤 `repair_issue`를 한 번만 부릅니다. `request_id`는 새 UUID입니다. 부족을 확인받았을 때만 `allow_shortage`를 true로 넣습니다.
+4. 재고 `quantity`를 따로 고치지 않습니다. 두 번 빠집니다.
+5. PDF는 `repair_pdf`, 메일은 받는 사람과 제목을 확인받고 `repair_send`입니다.

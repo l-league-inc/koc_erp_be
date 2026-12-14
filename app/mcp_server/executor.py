@@ -18,12 +18,16 @@ from mcp_server.redaction import project_me, redact
 logger = logging.getLogger("mcp_server")
 _PATH_PARAM = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _REQUEST_TIMEOUT_SECONDS = 30.0
-_ESTIMATE_INSTRUCTION_TIMEOUT_SECONDS = 120.0
+_INSTRUCTION_TIMEOUT_SECONDS = 120.0
+_INSTRUCTION_PATHS = (
+    "/api/v1/estimate/documents/from-instruction",
+    "/api/v1/repair/documents/from-instruction",
+)
 
 
 def request_timeout(path: str, default: float = _REQUEST_TIMEOUT_SECONDS) -> float:
-    if path.startswith("/api/v1/estimate/documents/from-instruction"):
-        return max(default, _ESTIMATE_INSTRUCTION_TIMEOUT_SECONDS)
+    if path.startswith(_INSTRUCTION_PATHS):
+        return max(default, _INSTRUCTION_TIMEOUT_SECONDS)
     return default
 
 

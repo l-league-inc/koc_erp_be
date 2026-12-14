@@ -16,6 +16,7 @@ BUNDLED_NAMES = (
     "schedule",
     "quote",
     "estimate",
+    "repair",
     "travel",
     "after_service",
     "mail",

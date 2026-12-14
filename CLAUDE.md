@@ -51,6 +51,7 @@ applyTo: "**"
 | [voice_frontend.md](../docs/voice_frontend.md) | 음성 등록, 비공개 S3 presigned 업로드·재생 |
 | [mail_frontend.md](../docs/mail_frontend.md) | Daum·Naver 메일 계정, IMAP 조회, SMTP 발송, 에이전트·MCP |
 | [estimate_frontend.md](../docs/estimate_frontend.md) | 견적서 초안, 미리보기, PDF, 선택 메일 |
+| [repair_frontend.md](../docs/repair_frontend.md) | 수리내역서 미리보기·발급·취소, 교체 부품 재고 차감, 재고 부족 확인, A/S 대장 갱신 |
 | [attendance_frontend.md](../docs/attendance_frontend.md) | 출근·퇴근 버튼, 오늘 상태, 야근 신청·관리자 승인 |
 | [employee_frontend.md](../docs/employee_frontend.md) | 임직원 재직·휴직·퇴사, 퇴사 시 로그인 차단·정지 계정 로그인 안내, 퇴사·복직 API |
 | [leave_frontend.md](../docs/leave_frontend.md) | 연차 총·잔여 계산, 입사일·회계연도 기준, 사용일수 미리보기, 오전·오후 반차, 휴가 신청·승인, 대표 추가 부여 |

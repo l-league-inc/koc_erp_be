@@ -282,6 +282,34 @@ TOOLS: tuple[ToolDef, ...] = (
         "send",
         note="견적서 PDF를 만들어 본인 메일 계정으로 보냅니다. 견적 초안(draft)은 estimate_draft 응답을 그대로 씁니다.",
     ),
+    # 수리내역서
+    ToolDef("repair_draft", "POST", "/api/v1/repair/documents/json", "write"),
+    ToolDef(
+        "repair_from_instruction",
+        "POST",
+        "/api/v1/repair/documents/from-instruction/json",
+        "write",
+    ),
+    ToolDef(
+        "repair_issue",
+        "POST",
+        "/api/v1/repair/statements",
+        "write",
+        note=(
+            "교체 부품이 재고에서 빠집니다. repair_draft의 draft와 stock(차감·부족 수량)을 사용자에게 보여 주고 "
+            "확인을 받은 뒤 한 번만 부릅니다. request_id는 발급 한 건마다 새 UUID이고, 응답을 받지 못해 다시 부를 때는 "
+            "같은 값을 씁니다. allow_shortage는 사용자가 부족을 확인했을 때만 true입니다. 이 연결로는 취소할 수 없습니다."
+        ),
+    ),
+    ToolDef("repair_list", "GET", "/api/v1/repair/statements", "read"),
+    ToolDef("repair_pdf", "GET", "/api/v1/repair/statements/{statement_id}/pdf/json", "read"),
+    ToolDef(
+        "repair_send",
+        "POST",
+        "/api/v1/repair/statements/{statement_id}/send",
+        "send",
+        note="발급한 수리내역서 PDF를 본인 메일 계정으로 보냅니다.",
+    ),
     # 웹
     ToolDef("web_search", "POST", "/api/v1/search", "read"),
 )
@@ -300,6 +328,12 @@ ESTIMATE_POSTS = frozenset(
         ("POST", "/api/v1/estimate/documents/json"),
         ("POST", "/api/v1/estimate/documents/from-instruction/json"),
         ("POST", "/api/v1/estimate/documents/pdf/json"),
+    }
+)
+REPAIR_PREVIEW_POSTS = frozenset(
+    {
+        ("POST", "/api/v1/repair/documents/json"),
+        ("POST", "/api/v1/repair/documents/from-instruction/json"),
     }
 )
 # 조회처럼 보이지만 공개 조회수를 올리는 GET입니다.
@@ -540,6 +574,12 @@ def tool_safety(method: str, path: str) -> dict[str, Any]:
             "open_world_justification": "KOC ERP API만 호출하고 공개 인터넷에 글을 올리지 않습니다.",
             "destructive_justification": "기존 데이터를 지우거나 덮어쓰지 않고 결제하지 않습니다.",
         }
+    elif key in REPAIR_PREVIEW_POSTS:
+        justifications = {
+            "read_only_justification": "수리내역서 미리보기를 만들어 반환하며 재고나 발급 기록에는 쓰지 않습니다.",
+            "open_world_justification": "KOC ERP API만 호출하고 공개 인터넷에 글을 올리지 않습니다.",
+            "destructive_justification": "재고를 빼거나 기존 데이터를 지우지 않습니다.",
+        }
     elif kind == "decide":
         justifications = {
             "read_only_justification": "신청의 승인 상태를 바꾸고 신청자에게 알립니다.",
@@ -608,6 +648,13 @@ def _description(method: str, path: str, summary: str, detail: str) -> str:
                 "장비는 6대까지이고 한 대는 부품 한 줄과 작업시간 한 줄입니다. "
                 "말하지 않은 단가는 만들지 않습니다. 견적 레코드는 저장하지 않습니다."
             )
+    if key in REPAIR_PREVIEW_POSTS:
+        lines.append(
+            "응답의 docx_base64가 미리보기이고 draft가 발급에 그대로 넣는 초안입니다. "
+            "stock은 발급하면 빠질 수량과 부족 수량, unmatched는 재고 품목을 정하지 못한 부품입니다. "
+            "unmatched가 있으면 record_query로 inventory 품목을 찾아 사용자에게 확인하고 item_id를 넣습니다. "
+            "재고는 바꾸지 않습니다."
+        )
     if key == WORKSPACE_SEARCH:
         lines.append(
             "레코드와 문서 페이지를 제목, 속성 텍스트, 블록 본문으로 찾습니다. "

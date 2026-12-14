@@ -98,6 +98,7 @@ LOCAL_APPS = [
     "document",
     "mail",
     "estimate",
+    "repair",
     "drive",
     "approval",
     "dashboard",

@@ -18,6 +18,11 @@ from estimate.compose import draft_from_payload
 from estimate.errors import EstimateError
 from estimate.schema import EstimateDraft
 from estimate.service import document_payload
+from repair import service as repair_service
+from repair.compose import draft_from_payload as repair_draft_from_payload
+from repair.errors import RepairError
+from repair.schema import RepairDraft, RepairIssueSchema
+from repair.stock import StockShortage
 from workspace.models import Property, PropertyValue, Record, RecordActivity
 from document.utils import get_file_detail, search_files
 from mail import service as mail_service
@@ -257,6 +262,55 @@ _TOOLS = [
                     "product_name",
                     "devices",
                 ],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "propose_create_repair",
+            "description": (
+                "수리내역서 발급 초안을 만듭니다. 사용자가 확정하면 문서번호가 붙고 교체 부품이 재고에서 빠집니다. "
+                "응답 payload.stock에 품목별 현재고(current), 차감 수량(deducted), 부족 수량(shortage)이 있습니다."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "client": {"type": "string"},
+                    "department": {"type": "string"},
+                    "product_name": {"type": "string"},
+                    "product_code": {"type": "string"},
+                    "received_on": {"type": "string"},
+                    "completed_on": {"type": "string"},
+                    "devices": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "serial": {"type": "string"},
+                                "parts": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "name": {"type": "string"},
+                                            "action": {"type": "string", "enum": ["교체", "수정"]},
+                                            "work": {"type": "string"},
+                                            "qty": {"type": "integer"},
+                                            "note": {"type": "string"},
+                                            "item_id": {"type": "integer"},
+                                        },
+                                        "required": ["name", "action"],
+                                    },
+                                },
+                            },
+                            "required": ["serial", "parts"],
+                        },
+                    },
+                    "after_service_id": {"type": "integer"},
+                },
+                "required": ["client", "department", "received_on", "completed_on", "devices"],
                 "additionalProperties": False,
             },
         },
@@ -609,6 +663,12 @@ def _action_label(action: ProposedAction) -> str:
             parts.append(f"거래처 {client}")
         if filename:
             parts.append(f"파일 {filename}")
+    elif action.kind == ProposedAction.Kind.CREATE_REPAIR:
+        client = _preview(str(payload.get("client") or ""))
+        if client:
+            parts.append(f"거래처 {client}")
+        if result.get("document_no"):
+            parts.append(f"문서번호 {result['document_no']}")
     return " ".join(parts)
 
 
@@ -642,6 +702,7 @@ def _confirm_notice(
     skills: list[dict[str, Any]],
     mails: list[dict[str, Any]],
     estimates: list[dict[str, Any]],
+    repairs: list[dict[str, Any]],
 ) -> str:
     parts: list[str] = []
     for item in records:
@@ -652,7 +713,20 @@ def _confirm_notice(
         parts.append(f"메일 {item['subject']}")
     for item in estimates:
         parts.append(f"견적서 {item['filename']}")
+    for item in repairs:
+        parts.append(f"수리내역서 {item['document_no']}{_stock_notice(item['stock'])}")
     return "확정되어 반영되었습니다. " + ", ".join(parts) + "."
+
+
+def _stock_notice(stock: list[dict[str, Any]]) -> str:
+    """실제로 빠진 수량과 모자랐던 수량입니다."""
+    changes = []
+    for line in stock:
+        text = f"{line['item_title']} -{line['deducted']:g}"
+        if line["shortage"]:
+            text += f"(부족 {line['shortage']:g})"
+        changes.append(text)
+    return f" (재고 {', '.join(changes)})" if changes else ""
 
 
 def _immediate_saved_notice(action_ids: list[int]) -> str:
@@ -691,7 +765,7 @@ def _immediate_saved_notice(action_ids: list[int]) -> str:
             + labels
             + "."
         )
-    return _confirm_notice(records, [], [], [])
+    return _confirm_notice(records, [], [], [], [])
 
 
 def _pending_draft_notice(action_ids: list[int]) -> str:
@@ -767,7 +841,9 @@ def _system_prompt(session: AgentSession, user) -> str:
         "메일은 list_mails와 get_mail로 읽고, 보낼 때는 propose_send_mail만 씁니다. "
         "pending 메일은 발송 전입니다. confirmed 메일은 이미 발송되었습니다. "
         "견적서 파일은 propose_create_estimate만 씁니다. 행 금액과 합계는 넣지 않습니다. "
-        "확정 결과는 미리보기이며, PDF를 받았거나 메일을 보냈다고 말하지 않습니다.\n"
+        "확정 결과는 미리보기이며, PDF를 받았거나 메일을 보냈다고 말하지 않습니다. "
+        "수리내역서는 propose_create_repair만 씁니다. 확정하면 교체 부품이 재고에서 빠지므로 "
+        "그 부품의 재고 quantity를 줄이는 초안을 따로 만들지 않습니다.\n"
         f"{catalog}\n\n"
         f"{guide.prompt_section(session)}\n\n"
         f"{_action_ledger(session)}"
@@ -1204,6 +1280,30 @@ def _dispatch(session: AgentSession, user, name: str, arguments: dict[str, Any],
         )
         created.append(action.id)
         return serialize_action(action)
+    if name == "propose_create_repair":
+        try:
+            draft = repair_draft_from_payload(arguments)
+            preview = repair_service.preview(user, session.workspace_id, draft)
+        except RepairError as exc:
+            raise HttpError(400, str(exc)) from None
+        if preview["unmatched"]:
+            names = ", ".join(f"{part['serial']} {part['name']}" for part in preview["unmatched"])
+            raise HttpError(
+                400,
+                f"재고 품목을 정하지 못했습니다: {names}. "
+                "query_records로 inventory를 찾아 사용자에게 품목을 확인하고 item_id를 넣습니다.",
+            )
+        action = ProposedAction.objects.create(
+            session=session,
+            kind=ProposedAction.Kind.CREATE_REPAIR,
+            payload={
+                **preview["draft"],
+                "after_service_id": arguments.get("after_service_id") or None,
+                "stock": preview["stock"],
+            },
+        )
+        created.append(action.id)
+        return serialize_action(action)
     if name == "propose_update_skill":
         action = ProposedAction.objects.create(
             session=session,
@@ -1501,6 +1601,11 @@ def _apply_proposed_action(user, session: AgentSession, action: ProposedAction) 
         action.result = document
         bucket = "estimates"
         item = {"action_id": action.id, **document}
+    elif action.kind == ProposedAction.Kind.CREATE_REPAIR:
+        issued = _issue_repair(user, session, action)
+        action.result = issued
+        bucket = "repairs"
+        item = {"action_id": action.id, **issued}
     elif action.kind == ProposedAction.Kind.SEND_MAIL:
         sent = mail_service.send_message(
             user,
@@ -1518,6 +1623,43 @@ def _apply_proposed_action(user, session: AgentSession, action: ProposedAction) 
     action.status = ProposedAction.Status.CONFIRMED
     action.save(update_fields=["status", "result", "payload", "updated_at"])
     return bucket, item
+
+
+def _issue_repair(user, session: AgentSession, action: ProposedAction) -> dict[str, Any]:
+    payload = action.payload or {}
+    try:
+        statement = repair_service.issue(
+            user,
+            RepairIssueSchema(
+                workspace_id=session.workspace_id,
+                request_id=f"agent-action-{action.id}",
+                draft=RepairDraft.model_validate(payload),
+                after_service_id=payload.get("after_service_id"),
+            ),
+            RecordActivity.Source.AGENT,
+            # 초안에서 보여 준 부족 수량까지만 확인한 것으로 봅니다.
+            accepted={line["item_id"]: line["shortage"] for line in payload.get("stock") or []},
+        )
+    except RepairError as exc:
+        raise HttpError(400, str(exc)) from None
+    except StockShortage as exc:
+        raise HttpError(
+            409, f"초안을 만든 뒤 재고가 줄었습니다. {exc}. 초안을 다시 만들어 주세요."
+        ) from None
+    return {
+        "statement_id": statement.id,
+        "document_no": statement.document_no,
+        "stock": [
+            {
+                "item_id": move.item_id,
+                "item_title": move.item_title,
+                "required": float(move.required),
+                "deducted": float(move.deducted),
+                "shortage": float(move.shortage),
+            }
+            for move in statement.movements.all()
+        ],
+    }
 
 
 def _confirm_immediate_record(user, session: AgentSession, action: ProposedAction) -> None:
@@ -1549,11 +1691,13 @@ def confirm_actions(user, session_id: int, action_ids: list[int]) -> dict[str, A
     skills = []
     mails = []
     estimates = []
+    repairs = []
     buckets = {
         "records": records,
         "skills": skills,
         "mails": mails,
         "estimates": estimates,
+        "repairs": repairs,
     }
     for action in actions:
         bucket, item = _apply_proposed_action(user, session, action)
@@ -1561,11 +1705,12 @@ def confirm_actions(user, session_id: int, action_ids: list[int]) -> dict[str, A
     notice = AgentMessage.objects.create(
         session=session,
         role=AgentMessage.Role.ASSISTANT,
-        content=_confirm_notice(records, skills, mails, estimates),
+        content=_confirm_notice(records, skills, mails, estimates, repairs),
     )
     session.save(update_fields=["updated_at"])
     return {
         "message": serialize_message(notice),
+        "repairs": repairs,
         "proposed_actions": [serialize_action(action) for action in actions],
         "records": records,
         "skills": skills,

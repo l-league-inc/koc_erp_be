@@ -74,6 +74,12 @@ EXPECTED_TOOLS = {
     "estimate_from_instruction",
     "estimate_pdf",
     "estimate_send",
+    "repair_draft",
+    "repair_from_instruction",
+    "repair_issue",
+    "repair_list",
+    "repair_pdf",
+    "repair_send",
     "web_search",
 }
 
@@ -134,6 +140,8 @@ class CatalogTests(SimpleTestCase):
             ("POST", "/api/v1/document/{workspace_id}/upload"),
             ("POST", "/api/v1/estimate/documents"),
             ("POST", "/api/v1/estimate/documents/pdf"),
+            ("POST", "/api/v1/repair/statements/{statement_id}/cancel"),
+            ("GET", "/api/v1/repair/statements/{statement_id}/pdf"),
         }
         self.assertFalse(forbidden & self.endpoints, forbidden & self.endpoints)
         self.assertFalse(any(path.startswith("/api/v1/agent") for _m, path in self.endpoints))
@@ -174,7 +182,7 @@ class CatalogTests(SimpleTestCase):
         self.assertIn("관리자·소유자 전용", decide.description)
         self.assertIn("사용자에게 확인", decide.description)
         self.assertIn("관리자·소유자 전용", self.by_name["leave_balances"].description)
-        for name in ("mail_send", "estimate_send"):
+        for name in ("mail_send", "estimate_send", "repair_send"):
             self.assertIn("확인을 받은 뒤 한 번만", self.by_name[name].description)
         self.assertIn("멤버 규칙", self.by_name["record_update"].description)
         self.assertIn("만든 사람이나", self.by_name["workbot_update"].description)
@@ -200,6 +208,12 @@ class CatalogTests(SimpleTestCase):
             self.assertTrue(safety["read_only"], name)
             self.assertNotIn("데이터를 만들 수 있습니다", spec.description)
         self.assertIn("문서 페이지", self.by_name["workspace_search"].description)
+
+    def test_repair_tools_explain_stock(self):
+        issue = self.by_name["repair_issue"].description
+        self.assertIn("재고에서 빠집니다", issue)
+        self.assertIn("확인을 받은 뒤 한 번만", issue)
+        self.assertIn("재고는 바꾸지 않습니다", self.by_name["repair_draft"].description)
 
     def test_estimate_json_tools(self):
         spec = self.by_name["estimate_draft"]

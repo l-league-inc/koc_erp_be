@@ -168,6 +168,10 @@ kind: read 조회, write 본인 범위 추가·수정, decide 관리자 결정(d
 | `mail_send` | `POST /api/v1/mail/send` | send | 확인 후 한 번 |
 | `estimate_draft`, `estimate_from_instruction`, `estimate_pdf` | `POST /api/v1/estimate/documents/.../json` | write | 레코드 저장 없음 |
 | `estimate_send` | `POST /api/v1/estimate/documents/send` | send | 확인 후 한 번 |
+| `repair_draft`, `repair_from_instruction` | `POST /api/v1/repair/documents/.../json` | write | 저장과 재고 변경 없음 |
+| `repair_issue` | `POST /api/v1/repair/statements` | write | 교체 부품 재고 차감. 확인 후 한 번. 취소는 앱에서만 |
+| `repair_list`, `repair_pdf` | `GET /api/v1/repair/statements`, `.../{statement_id}/pdf/json` | read | |
+| `repair_send` | `POST /api/v1/repair/statements/{statement_id}/send` | send | 확인 후 한 번 |
 | `web_search` | `POST /api/v1/search` | read | 공개 웹 조회 |
 
 ### 열지 않는 것

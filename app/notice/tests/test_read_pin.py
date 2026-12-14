@@ -1,5 +1,7 @@
 from datetime import timedelta
+from unittest.mock import patch
 
+from channels.testing import WebsocketCommunicator
 from django.contrib.auth import get_user_model
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
@@ -9,6 +11,7 @@ from ninja.testing import TestAsyncClient
 
 from notice.api import router
 from notice.models import Notice, NoticeRead
+from notification.consumers import NotificationConsumer
 from notification.models import Notification
 from user.api import router as user_router
 from workspace.models import Workspace, WorkspaceMember
@@ -357,3 +360,74 @@ class TestNoticeAdminPublishAction(NoticeCase):
         self.assertFalse(notice.hidden)
         self.assertTrue(notice.is_notification_sent)
         self.assertEqual(Notification.objects.count(), 5)
+
+
+class TestNoticeSocket(TransactionTestCase):
+    """커밋 뒤에 보내는지 확인하려고 실제 트랜잭션을 씁니다."""
+
+    def setUp(self) -> None:
+        self.client = TestAsyncClient(router)
+        self.admin = User.objects.create_superuser(
+            email="admin@example.com",
+            password=PASSWORD,
+            phone_number="01099999999",
+            status=User.UserStatusChoice.ACTIVE,
+        )
+        self.member = User.objects.create_user(
+            email="member@example.com",
+            password=PASSWORD,
+            phone_number="01000000003",
+            status=User.UserStatusChoice.ACTIVE,
+        )
+
+    async def _headers(self) -> dict[str, str]:
+        response = await TestAsyncClient(user_router).post(
+            "/login", json={"email": self.admin.email, "password": PASSWORD}
+        )
+        return {"Authorization": f"Bearer {response.json()['access']}"}
+
+    async def _connect(self) -> WebsocketCommunicator:
+        socket = WebsocketCommunicator(
+            NotificationConsumer.as_asgi(), f"/ws/notification/{self.member.id}/"
+        )
+        socket.scope["user"] = self.member
+        socket.scope["url_route"] = {"kwargs": {"user_id": self.member.id}}
+        connected, _ = await socket.connect()
+        self.assertTrue(connected)
+        self.assertEqual((await socket.receive_json_from())["type"], "user_connected")
+        return socket
+
+    async def test_connected_member_gets_notice_when_published(self) -> None:
+        headers = await self._headers()
+        socket = await self._connect()
+        payload = {"title": "점검", "content": "내용", "type": "urgent", "hidden": True}
+        draft = (await self.client.post("/admin", json=payload, headers=headers)).json()
+        self.assertTrue(await socket.receive_nothing())
+
+        await self.client.patch(
+            f"/admin/{draft['id']}", json={"hidden": False}, headers=headers
+        )
+        event = await socket.receive_json_from()
+        saved = await Notification.objects.aget(user=self.member)
+        self.assertEqual(event["type"], "new_notification")
+        self.assertTrue(event["has_unread"])
+        self.assertEqual(event["notification"]["id"], saved.id)
+        self.assertEqual(event["notification"]["message"], "[긴급공지] 점검")
+        self.assertEqual(
+            event["notification"]["metadata"],
+            {"kind": "notice", "notice_id": draft["id"], "notice_type": "urgent"},
+        )
+        self.assertTrue(await socket.receive_nothing())
+        await socket.disconnect()
+
+    async def test_socket_failure_does_not_block_publishing(self) -> None:
+        headers = await self._headers()
+        with (
+            patch("notification.realtime.get_channel_layer", side_effect=OSError("redis")),
+            self.assertLogs("django", level="ERROR"),
+        ):
+            response = await self.client.post(
+                "/admin", json={"title": "공지", "content": "내용"}, headers=headers
+            )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(await Notification.objects.acount(), 2)

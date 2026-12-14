@@ -12,8 +12,6 @@ import time
 from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
 
-from asgiref.sync import async_to_sync
-from channels.layers import get_channel_layer
 from django.conf import settings
 from django.db import close_old_connections, transaction
 from django.utils import timezone
@@ -24,6 +22,7 @@ from mail.importance import classify_importance, normalize_levels, notice_messag
 from mail.models import MailMessage, UserMailAccount
 from mail.service import _credentials, _server_for
 from notification.models import Notification
+from notification.realtime import publish_notifications
 from notification.utils import make_notification_sync
 
 logger = logging.getLogger("django")
@@ -165,8 +164,7 @@ def _save_cursor(
         locked.inbox_last_uid = new_uid
         locked.inbox_uidvalidity = new_validity
         locked.save(update_fields=["inbox_last_uid", "inbox_uidvalidity", "updated_at"])
-    for notification in created:
-        _publish(notification)
+    publish_notifications(created)
     return len(created)
 
 
@@ -207,34 +205,6 @@ def _sent_at(raw: object) -> datetime | None:
     if settings.USE_TZ:
         return timezone.make_aware(parsed) if timezone.is_naive(parsed) else parsed
     return timezone.make_naive(parsed) if timezone.is_aware(parsed) else parsed
-
-
-def notification_event(notification: Notification) -> dict:
-    created_at = notification.created_at
-    return {
-        "id": notification.id,
-        "message": notification.message,
-        "is_read": notification.is_read,
-        "metadata": notification.metadata or {},
-        "created_at": created_at.isoformat() if created_at is not None else None,
-    }
-
-
-def _publish(notification: Notification) -> None:
-    try:
-        channel_layer = get_channel_layer()
-        if channel_layer is None:
-            return
-        async_to_sync(channel_layer.group_send)(
-            f"notification_{notification.user_id}",
-            {
-                "type": "new_notification",
-                "notification": notification_event(notification),
-                "has_unread": True,
-            },
-        )
-    except Exception:
-        logger.exception("mail notification push failed user=%s", notification.user_id)
 
 
 def _loop(interval: int) -> None:

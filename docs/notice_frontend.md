@@ -140,7 +140,30 @@ audience: frontend
 - 알림을 끄고 게시한 공지는 나중에 `send_notification`을 `true`로 바꾸면 그때 갑니다.
 - 알림을 누르면 `metadata.notice_id`로 공지를 엽니다. 그 사이 숨기거나 지운 공지는 404이니 안내 문구를 보여 주세요.
 - 알림 읽음과 공지 읽음은 따로입니다. 알림을 읽어도 공지의 `is_read`는 바뀌지 않습니다.
-- 알림 목록(`GET /api/v1/notification`)에 쌓이고, 소켓 `new_notification`은 보내지 않습니다.
+- 알림 목록(`GET /api/v1/notification`)에도 쌓입니다.
+
+### 실시간 알림
+
+접속 중인 사용자는 기존 알림 소켓 `ws/notification/{user_id}/`으로 바로 받습니다. 연결과 인증은 [mail_frontend.md](mail_frontend.md)의 알림 소켓과 같습니다.
+
+```json
+{
+  "type": "new_notification",
+  "has_unread": true,
+  "notification": {
+    "id": 87,
+    "message": "[긴급공지] 12월 24일(화) 오후 전산 점검 안내",
+    "is_read": false,
+    "created_at": "2026-12-14T10:00:00",
+    "metadata": { "kind": "notice", "notice_id": 12, "notice_type": "urgent" }
+  }
+}
+```
+
+- `notification`은 알림 목록 항목과 같은 모양입니다. 지금 쓰는 `new_notification` 처리로 알림 목록과 종 뱃지는 그대로 갱신됩니다.
+- `metadata.kind`가 `notice`면 `GET /notice/unread-count`와 공지 목록을 다시 불러 사이드바 뱃지와 홈 배너를 갱신해 주세요. 이 처리는 새로 붙여야 합니다.
+- `send_notification`을 끄고 게시한 공지는 소켓으로도 오지 않습니다.
+- 소켓이 끊긴 동안 올라온 공지는 다시 보내지 않습니다. 다시 연결되면 위 두 API를 다시 불러 주세요.
 
 ## 오류
 

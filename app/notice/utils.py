@@ -8,6 +8,7 @@ from ninja.errors import HttpError
 
 from notice.models import Notice, NoticeRead
 from notification.models import Notification
+from notification.realtime import publish_notifications
 
 User = get_user_model()
 
@@ -131,7 +132,7 @@ def send_notice_notifications(notice: Notice) -> bool:
 
     max_length = Notification._meta.get_field("message").max_length
     message = f"[{notice.get_type_display()}] {notice.title}"[:max_length]
-    Notification.objects.bulk_create(
+    created = Notification.objects.bulk_create(
         Notification(
             user=user,
             message=message,
@@ -143,4 +144,6 @@ def send_notice_notifications(notice: Notice) -> bool:
         )
         for user in notice_recipients()
     )
+    # 저장이 확정된 뒤에 보내야 받은 화면이 바로 조회해도 공지가 있습니다.
+    transaction.on_commit(lambda: publish_notifications(created))
     return True

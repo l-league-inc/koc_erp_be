@@ -102,7 +102,7 @@ class MailWatchTests(TestCase):
         with (
             patch("mail.watch.daum.inbox_since", return_value=arrived),
             patch(
-                "mail.watch.get_channel_layer",
+                "notification.realtime.get_channel_layer",
                 return_value=SimpleNamespace(group_send=group_send),
             ),
         ):

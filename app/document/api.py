@@ -17,6 +17,7 @@ from document.inbound import (
     UploadRequestSchema,
     UploadTargetSchema,
 )
+from document.downloads import create_download_link
 from document.models import DocumentDownload
 from document.outbound import (
     AttachmentSaveResponseSchema,
@@ -209,7 +210,7 @@ async def create_upload_api(request, workspace_id: int, payload: UploadRequestSc
         "영상 요약은 첫 장면만입니다. "
         "개인 문서함 미디어는 색인하지 않아 본문이 비어 있습니다. "
         "본문은 문서 상세 조회로 읽습니다. "
-        "다운로드 URL은 첨부 주소라 내용을 대신 읽지 못합니다. 작은 파일은 300초 뒤 만료됩니다."
+        "다운로드 URL은 첨부 주소라 내용을 대신 읽지 못합니다. expires_in이 지나면 만료됩니다."
     ),
     response=list[SearchHitSchema],
     auth=jwt_auth,
@@ -234,7 +235,7 @@ async def list_mail_api(request, workspace_id: int, file_id: int):
     summary="[C] 다운로드 URL 생성",
     description=(
         "문서 다운로드 URL을 만들고 다운로드 이력을 남깁니다. "
-        "expires_in은 작은 파일 300초에서 큰 파일 2시간까지이고, "
+        "expires_in은 URL이 살아 있는 시간(초)이고, "
         "estimated_seconds는 10Mbps로 받을 때 예상 시간입니다."
     ),
     response=DownloadResponseSchema,
@@ -242,6 +243,8 @@ async def list_mail_api(request, workspace_id: int, file_id: int):
 )
 async def create_download_api(request, workspace_id: int, file_id: int):
     source = client_source(request)
+    if source == DocumentDownload.Source.MCP:
+        return await sync_to_async(create_download_link)(request.auth, workspace_id, file_id)
     return await sync_to_async(create_download)(request.auth, workspace_id, file_id, source)
 
 

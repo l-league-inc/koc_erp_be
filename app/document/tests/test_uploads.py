@@ -13,8 +13,9 @@ from django.test import SimpleTestCase, TestCase
 from ninja.errors import HttpError
 
 from document import uploads
-from document.models import DocumentFile
-from document.utils import create_folder, ensure_spaces
+from document.models import DocumentDownload, DocumentFile
+from document.downloads import create_download_link, open_download_link
+from document.utils import create_folder, delete_file, ensure_spaces
 from user.utils import get_access_token
 from workspace.models import Workspace, WorkspaceMember
 
@@ -201,7 +202,7 @@ class MediaUploadTests(TestCase):
 
         broken = await self.async_client.get("/media/upload/nope")
         self.assertEqual(broken.status_code, 400)
-        self.assertContains(broken, "업로드 링크가 올바르지 않습니다", status_code=400)
+        self.assertContains(broken, "링크가 올바르지 않습니다", status_code=400)
 
     def test_link_can_choose_another_folder_in_same_space_only(self):
         link = self._link()
@@ -238,6 +239,67 @@ class MediaUploadTests(TestCase):
         self.assertEqual(opened.json()["location"], "공유 문서함")
         broken = await self.async_client.get("/api/v1/document-link/nope/folder")
         self.assertEqual(broken.status_code, 400)
+
+    # 다운로드 링크
+
+    def _saved(self, space_kind: str = "shared") -> dict:
+        return uploads.save_text(
+            self.member, self.workspace.id, "견적서.txt", "내용", None, space_kind
+        )
+
+    async def test_download_link_survives_url_changes_by_chat_app(self):
+        saved = await sync_to_async(self._saved)()
+        created = await self.async_client.post(
+            f"/api/v1/document/{self.workspace.id}/file/{saved['id']}/download",
+            headers=self._headers(self.member, mcp=True),
+        )
+        self.assertEqual(created.status_code, 200, created.content)
+        link = created.json()
+        self.assertEqual(link["expires_in"], 1800)
+        self.assertRegex(link["url"], rf"^{settings.BASE_URL}/media/download/[A-Za-z0-9_.-]+$")
+        self.assertLess(len(link["url"]), 250)
+        self.s3.generate_presigned_url.assert_not_called()
+
+        signed = (
+            "https://koc-erp.s3.amazonaws.com/koc%20erp/%EA%B2%AC.txt?response-content-disposition="
+            "attachment%3B%20filename%2A%3DUTF-8%27%27%25EA%25B2%25AC.txt&X-Amz-Signature=abc"
+        )
+        self.s3.generate_presigned_url.return_value = signed
+        path = link["url"].removeprefix(settings.BASE_URL)
+        for opened_url in (path, f"{path}?utm_source=chatgpt.com"):
+            opened = await self.async_client.get(opened_url)
+            self.assertEqual(opened.status_code, 302)
+            self.assertEqual(opened["Location"], signed)
+            self.assertEqual(opened["Cache-Control"], "no-store")
+            self.assertEqual(opened["Referrer-Policy"], "no-referrer")
+        sources = await sync_to_async(list)(
+            DocumentDownload.objects.filter(file_id=saved["id"]).values_list("source", flat=True)
+        )
+        self.assertEqual(sources, [DocumentDownload.Source.MCP])
+
+    def test_download_link_checks_access_each_time(self):
+        personal = self._saved("personal")
+        with self.assertRaises(HttpError) as hidden:
+            create_download_link(self.other, self.workspace.id, personal["id"])
+        self.assertEqual(hidden.exception.status_code, 404)
+
+        token = self._token(create_download_link(self.member, self.workspace.id, personal["id"]))
+        self.assertTrue(open_download_link(token))
+        with patch("django.core.signing.time.time", return_value=time.time() + 1801):
+            with self.assertRaises(HttpError) as expired:
+                open_download_link(token)
+        self.assertEqual(expired.exception.status_code, 410)
+        # 업로드 링크로는 파일을 받을 수 없습니다.
+        with self.assertRaises(HttpError):
+            open_download_link(self._token(self._link()))
+        delete_file(self.member, self.workspace.id, personal["id"])
+        with self.assertRaises(HttpError) as deleted:
+            open_download_link(token)
+        self.assertEqual(deleted.exception.status_code, 404)
+
+    async def test_broken_download_link_shows_page(self):
+        broken = await self.async_client.get("/media/download/nope")
+        self.assertContains(broken, "링크가 올바르지 않습니다", status_code=400)
 
     # 대화 첨부
 

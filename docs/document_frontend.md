@@ -83,7 +83,9 @@ audience: frontend
 
 링크, 첨부, 텍스트는 같은 이름이 있으면 덮어쓰지 않고 `이름 (2).확장자`로 저장합니다. 업로드 페이지는 `GET /api/v1/document-link/{token}/folder?folder_id=`, `POST /api/v1/document-link/{token}/ticket`, `POST /api/v1/document-link/complete`를 쓰며, 앱 화면에서는 쓰지 않습니다.
 
-검색의 `media_kind`로 이미지, 오디오, 영상을 구분합니다. 공유 문서함 이미지는 장면 설명, 오디오는 앞 180초 전사, 영상은 장면 설명이 상세 `extracted_text`에 있습니다. 영상 `description_ko`는 첫 장면만입니다. 개인 문서함 미디어는 색인하지 않아 본문이 비어 있습니다. 다운로드는 첨부 URL이고, 그 주소로 내용을 읽지 않습니다. 작은 파일은 300초 뒤 만료됩니다.
+검색의 `media_kind`로 이미지, 오디오, 영상을 구분합니다. 공유 문서함 이미지는 장면 설명, 오디오는 앞 180초 전사, 영상은 장면 설명이 상세 `extracted_text`에 있습니다. 영상 `description_ko`는 첫 장면만입니다. 개인 문서함 미디어는 색인하지 않아 본문이 비어 있습니다. 다운로드는 첨부 URL이고, 그 주소로 내용을 읽지 않습니다.
+
+MCP의 `document_download`는 앱과 달리 S3 주소 대신 `/media/download/{token}` 링크를 돌려줍니다. ChatGPT가 링크에 `utm_source`를 붙이거나 긴 주소의 글자를 바꾸면 S3 서명이 깨지기 때문입니다. 링크를 열면 계정 상태와 문서 권한을 다시 확인하고 S3 주소로 302 이동합니다. 30분 뒤 만료되고, 그동안은 링크를 가진 사람이면 누구나 그 파일을 받을 수 있습니다. 앱 화면의 다운로드 응답은 그대로입니다.
 
 ## 비범위
 

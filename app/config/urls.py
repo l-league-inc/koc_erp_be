@@ -25,7 +25,7 @@ from approval.api import router as approval_router
 from dashboard.api import router as dashboard_router
 from document.api import link_router as document_link_router
 from document.api import router as document_router
-from document.views import media_upload_page
+from document.views import media_download, media_upload_page
 from estimate.api import router as estimate_router
 from repair.api import router as repair_router
 from drive.api import router as drive_router
@@ -136,6 +136,7 @@ urlpatterns = [
     path("oauth/apple/callback", oauth_apple_callback, name="oauth-apple-callback"),
     path("oauth/register", oauth_register, name="oauth-register"),
     path("oauth/token", oauth_token, name="oauth-token"),
+    path("media/download/<str:token>", media_download, name="media-download"),
     path("media/upload/<str:token>", media_upload_page, name="media-upload"),
     path("wiki/", include("wiki.urls")),
     path("admin/", admin.site.urls),

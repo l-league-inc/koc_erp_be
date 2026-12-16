@@ -78,6 +78,6 @@ class DocumentCatalogTests(SimpleTestCase):
             self.assertIn("media_kind", spec.description)
             self.assertIn("개인 문서함 미디어", spec.description)
         self.assertNotIn("데이터를 만들 수 있습니다", download.description)
-        self.assertIn("300초", download.description)
+        self.assertIn("30분", download.description)
         self.assertIn("다운로드 이력", download.description)
         self.assertIn("extracted_text", download.description)

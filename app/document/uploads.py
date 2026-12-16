@@ -97,8 +97,8 @@ def create_upload_link(user, workspace_id: int, folder_id: int | None, space_kin
 
 def open_upload_link(token: str) -> UploadLink:
     """링크를 열 때마다 계정 상태, 멤버 여부, 폴더 권한을 다시 확인합니다."""
-    data = _load(token, _LINK_SALT, LINK_EXPIRES)
-    user = _active_user(data["user"])
+    data = load_link_token(token, _LINK_SALT, LINK_EXPIRES)
+    user = active_link_user(data["user"])
     folder = find_folder(user, data["workspace"], data["folder"], "")
     return UploadLink(user=user, workspace_id=data["workspace"], folder=folder)
 
@@ -162,8 +162,8 @@ def create_link_ticket(
 
 
 def complete_link_upload(ticket: str) -> dict:
-    data = _load(ticket, _TICKET_SALT, TICKET_EXPIRES)
-    user = _active_user(data["user"])
+    data = load_link_token(ticket, _TICKET_SALT, TICKET_EXPIRES)
+    user = active_link_user(data["user"])
     folder = find_folder(user, data["workspace"], data["folder"], "")
     assert_uploaded(data["workspace"], data["object_key"], data["size"])
     return _register(
@@ -371,16 +371,16 @@ def _register(
     }
 
 
-def _load(token: str, salt: str, max_age: int) -> dict:
+def load_link_token(token: str, salt: str, max_age: int) -> dict:
     try:
         return signing.loads(token, salt=salt, max_age=max_age)
     except signing.SignatureExpired:
-        raise HttpError(410, "업로드 링크가 만료되었습니다. 대화에서 새 링크를 받아 주세요.") from None
+        raise HttpError(410, "링크가 만료되었습니다. 대화에서 새 링크를 받아 주세요.") from None
     except signing.BadSignature:
-        raise HttpError(400, "업로드 링크가 올바르지 않습니다.") from None
+        raise HttpError(400, "링크가 올바르지 않습니다.") from None
 
 
-def _active_user(user_id: int):
+def active_link_user(user_id: int):
     user = User.objects.filter(id=user_id).first()
     blocked = {User.UserStatusChoice.WITHDRAW, User.UserStatusChoice.SUSPENDED}
     if user is None or not user.is_active or user.status in blocked:

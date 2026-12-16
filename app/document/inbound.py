@@ -1,6 +1,6 @@
-from typing import Optional
+from typing import Literal, Optional
 
-from ninja import Schema
+from ninja import Field, Schema
 
 
 class FolderCreateSchema(Schema):
@@ -46,3 +46,36 @@ class FileReplaceSchema(Schema):
     size: int
     base_hash: str = ""
     content_hash: str
+
+
+class UploadTargetSchema(Schema):
+    folder_id: Optional[int] = Field(
+        None, description="저장할 폴더 id입니다. 있으면 space_kind는 보지 않습니다."
+    )
+    space_kind: Literal["shared", "personal"] = Field(
+        "personal",
+        description="folder_id가 없을 때 저장할 곳입니다. shared는 전 직원이 보는 공유 문서함, personal은 본인만 보는 내 문서함입니다.",
+    )
+
+
+class ChatFileSchema(Schema):
+    """ChatGPT가 첨부 파일마다 넘기는 값입니다. 필드 이름과 필수 여부는 Apps SDK 규격입니다."""
+
+    download_url: str
+    file_id: str
+    mime_type: str = ""
+    file_name: str = ""
+
+
+class AttachmentSaveSchema(UploadTargetSchema):
+    files: list[ChatFileSchema]
+
+
+class LinkTicketSchema(Schema):
+    file_name: str
+    content_type: str = ""
+    size: int
+
+
+class LinkCompleteSchema(Schema):
+    ticket: str

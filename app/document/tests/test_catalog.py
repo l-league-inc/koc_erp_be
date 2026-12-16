@@ -1,6 +1,7 @@
 from django.test import SimpleTestCase
 
-from mcp_server.catalog import PUBLIC_ENDPOINTS, build_catalog
+from mcp_server.catalog import PUBLIC_ENDPOINTS, build_catalog, tool_safety
+from mcp_server.server import _meta
 
 
 class DocumentCatalogTests(SimpleTestCase):
@@ -25,8 +26,34 @@ class DocumentCatalogTests(SimpleTestCase):
             ("POST", "/api/v1/document/{workspace_id}/file/{file_id}/reindex"),
             endpoints,
         )
-        self.assertNotIn(("POST", "/api/v1/document/{workspace_id}/upload"), endpoints)
-        self.assertNotIn(("POST", "/api/v1/document/{workspace_id}/file"), endpoints)
+        self.assertFalse(any(path.startswith("/api/v1/document-link") for _m, path in endpoints))
+
+    def test_upload_tools_are_exposed_as_non_destructive_writes(self):
+        specs = {spec.name: spec for spec in build_catalog()}
+        for name in (
+            "document_upload_link",
+            "document_upload_attachment",
+            "document_upload",
+            "document_register",
+        ):
+            safety = tool_safety(specs[name].method, specs[name].path)
+            self.assertFalse(safety["read_only"], name)
+            self.assertFalse(safety["destructive"], name)
+            self.assertFalse(safety["open_world"], name)
+
+    def test_attachment_tool_follows_chatgpt_file_contract(self):
+        spec = {spec.name: spec for spec in build_catalog()}["document_upload_attachment"]
+        self.assertEqual(_meta(spec)["openai/fileParams"], ["files"])
+        schema = spec.input_schema
+        self.assertEqual(set(schema["required"]), {"files", "path_params"})
+        self.assertNotIn("files", schema["properties"]["body"]["properties"])
+        item = schema["properties"]["files"]["items"]
+        self.assertEqual(
+            set(item["properties"]), {"download_url", "file_id", "mime_type", "file_name"}
+        )
+        self.assertEqual(set(item["required"]), {"download_url", "file_id"})
+        for value in item["properties"].values():
+            self.assertEqual(value["type"], "string")
 
     def test_document_tools_explain_media_and_download_url(self):
         specs = {spec.path: spec for spec in build_catalog()}

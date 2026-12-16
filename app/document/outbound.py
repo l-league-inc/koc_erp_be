@@ -104,3 +104,41 @@ class MailLogResponseSchema(Schema):
     sent_at: Optional[datetime]
     error: str
     created_at: datetime
+
+
+class UploadLinkResponseSchema(Schema):
+    url: str
+    expires_in: int
+    folder_id: int
+    space_kind: str
+    location: str
+
+
+class SavedFileSchema(Schema):
+    id: int
+    original_filename: str
+    path: str
+    size: int
+    content_type: str
+    index_status: str
+
+
+class FailedFileSchema(Schema):
+    file_name: str
+    detail: str
+
+
+class AttachmentSaveResponseSchema(Schema):
+    location: str
+    folder_id: int
+    space_kind: str
+    saved: list[SavedFileSchema]
+    failed: list[FailedFileSchema]
+
+
+class LinkTicketResponseSchema(Schema):
+    upload_url: str
+    content_type: str
+    expires_in: int
+    estimated_seconds: int
+    ticket: str

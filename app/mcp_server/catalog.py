@@ -50,6 +50,8 @@ class ToolDef:
     kind: ToolKind
     manager_only: bool = False
     note: str = ""
+    # ChatGPT가 첨부 파일을 채우는 body 필드입니다. 규격상 입력 최상위에 있어야 합니다.
+    file_param: str = ""
 
 
 _WS = "/api/v1/workspace"
@@ -261,6 +263,52 @@ TOOLS: tuple[ToolDef, ...] = (
     ToolDef("document_get", "GET", _DOC + "/file/{file_id}", "read"),
     ToolDef("document_mail_history", "GET", _DOC + "/file/{file_id}/mail", "read"),
     ToolDef("document_download", "POST", _DOC + "/file/{file_id}/download", "read"),
+    ToolDef(
+        "document_upload_link",
+        "POST",
+        _DOC + "/upload-link",
+        "write",
+        note=(
+            "사용자가 미디어(문서함)에 파일을 올리고 싶어 하면 어느 앱에서나 쓸 수 있는 기본 방법입니다. "
+            "url을 마크다운 링크로 보여 주고 location(저장 위치)과 30분 제한을 알려 줍니다. "
+            "공유(전 직원이 봄)인지 개인인지 말하지 않았으면 먼저 묻습니다. "
+            "올렸다고 하면 document_files로 확인합니다. 링크가 있으면 누구나 그 폴더에 올릴 수 있으니 본인에게만 보여 줍니다."
+        ),
+    ),
+    ToolDef(
+        "document_upload_attachment",
+        "POST",
+        _DOC + "/attachment",
+        "write",
+        file_param="files",
+        note=(
+            "ChatGPT 대화에 첨부한 파일 전용입니다. files는 ChatGPT가 채우며 주소를 지어내지 않습니다. "
+            "Claude에서는 쓸 수 없으니 document_upload_link를 씁니다. "
+            "공유(전 직원이 봄)인지 개인인지 말하지 않았으면 먼저 묻습니다. "
+            "failed가 있으면 이유를 전하고, 크기나 시간 때문이면 document_upload_link를 안내합니다."
+        ),
+    ),
+    ToolDef(
+        "document_upload",
+        "POST",
+        _DOC + "/upload",
+        "write",
+        note=(
+            "Claude Code처럼 사용자 컴퓨터의 파일을 읽고 명령을 실행할 수 있을 때만 씁니다. 그 밖에는 document_upload_link입니다. "
+            "순서: 이 도구로 upload_url을 받고, curl --fail -T <파일> -H 'Content-Type: <응답의 content_type>' '<upload_url>'로 올린 뒤, "
+            "document_register로 등록합니다. 등록하지 않으면 미디어에 나타나지 않습니다. size는 실제 바이트 수입니다."
+        ),
+    ),
+    ToolDef(
+        "document_register",
+        "POST",
+        _DOC + "/file",
+        "write",
+        note=(
+            "document_upload로 올린 파일을 등록합니다. object_key, content_type, size는 그때 값을 그대로 넣습니다. "
+            "파일을 올리지 않았거나 크기가 다르면 400입니다. 같은 이름이 있으면 400이고 덮어쓰지 않습니다."
+        ),
+    ),
     # 메일
     ToolDef("mail_accounts", "GET", "/api/v1/mail/account", "read"),
     ToolDef("mail_list", "GET", "/api/v1/mail/messages", "read"),
@@ -360,6 +408,7 @@ class ToolSpec:
     accepts_path: bool
     accepts_query: bool
     accepts_body: bool
+    file_param: str = ""
 
 
 def full_path(prefix: str, path: str) -> str:
@@ -528,6 +577,14 @@ def build_input_schema(operation: Any) -> tuple[dict[str, Any], bool, bool, bool
     return schema, path_schema is not None, query_schema is not None, body_schema is not None
 
 
+def hoist_file_param(schema: dict[str, Any], name: str) -> None:
+    """ChatGPT는 최상위 입력에만 첨부 파일을 채우므로 body 안의 파일 필드를 꺼냅니다."""
+    body = schema["properties"]["body"]
+    schema["properties"] = {name: body["properties"].pop(name), **schema["properties"]}
+    body["required"] = [key for key in body.get("required", []) if key != name]
+    schema["required"] = [name, *(key for key in schema["required"] if key != "body" or body["required"])]
+
+
 def tool_kind(method: str, path: str) -> ToolKind:
     tool = TOOL_BY_ENDPOINT.get((method, path))
     if tool is not None:
@@ -664,6 +721,8 @@ def _description(method: str, path: str, summary: str, detail: str) -> str:
     elif key == DOCUMENT_DOWNLOAD:
         lines.append(
             "다운로드 이력을 남기고 첨부 URL을 돌려줍니다. 작은 파일은 300초 뒤 만료되고 큰 파일은 더 깁니다. "
+            "사용자가 파일을 달라고 하면 url을 바꾸지 않고 마크다운 링크로 보여 주고 만료 시간을 알려 줍니다. "
+            "Claude Code에서는 curl --fail -o <파일 이름> '<url>'로 컴퓨터에 저장할 수 있습니다. "
             "이 URL로 이미지, 음성, 영상 내용을 읽지 못합니다. 본문은 문서 상세의 extracted_text입니다. "
             "실패해도 자동으로 다시 호출하지 않습니다."
         )
@@ -714,6 +773,8 @@ def build_catalog() -> list[ToolSpec]:
         tool = TOOL_BY_ENDPOINT[key]
         summary = clean_summary(operation.summary or "") or operation.view_func.__name__
         schema, accepts_path, accepts_query, accepts_body = build_input_schema(operation)
+        if tool.file_param:
+            hoist_file_param(schema, tool.file_param)
         specs.append(
             ToolSpec(
                 name=tool.name,
@@ -730,6 +791,7 @@ def build_catalog() -> list[ToolSpec]:
                 accepts_path=accepts_path,
                 accepts_query=accepts_query,
                 accepts_body=accepts_body,
+                file_param=tool.file_param,
             )
         )
     missing = sorted(tool.name for key, tool in TOOL_BY_ENDPOINT.items() if key not in seen)

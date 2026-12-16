@@ -1,0 +1,294 @@
+import hashlib
+import time
+import unicodedata
+from contextlib import contextmanager
+from unittest.mock import MagicMock, patch
+
+import httpx
+from asgiref.sync import sync_to_async
+from botocore.exceptions import ClientError
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.test import SimpleTestCase, TestCase
+from ninja.errors import HttpError
+
+from document import uploads
+from document.models import DocumentFile
+from document.utils import create_folder, ensure_spaces
+from user.utils import get_access_token
+from workspace.models import Workspace, WorkspaceMember
+
+User = get_user_model()
+CHAT_URL = "https://files.oaiusercontent.com/file-1?sig=abc"
+
+
+def chat_file(name: str = "사진.png", url: str = CHAT_URL, mime: str = "image/png") -> dict:
+    return {"download_url": url, "file_id": "file_1", "mime_type": mime, "file_name": name}
+
+
+class AttachmentUrlTests(SimpleTestCase):
+    def test_only_https_chatgpt_hosts(self):
+        self.assertTrue(uploads.is_attachment_url(CHAT_URL))
+        self.assertTrue(uploads.is_attachment_url("https://oaiusercontent.com/a"))
+        for url in (
+            "http://files.oaiusercontent.com/a",
+            "https://oaiusercontent.com.evil.example/a",
+            "https://eviloaiusercontent.com/a",
+            "https://files.oaiusercontent.com:8443/a",
+            "https://files.oaiusercontent.com:bad/a",
+            "https://files.oaiusercontent.com@169.254.169.254/a",
+            "https://user:pw@files.oaiusercontent.com/a",
+            "https://169.254.169.254/latest/meta-data",
+            "file:///etc/passwd",
+            "",
+        ):
+            self.assertFalse(uploads.is_attachment_url(url), url)
+
+
+class MediaUploadTests(TestCase):
+    def setUp(self):
+        self.member = self._user("media-member@example.com")
+        self.other = self._user("media-other@example.com")
+        self.outsider = self._user("media-outsider@example.com")
+        self.workspace = Workspace.objects.create(name="미디어회사", slug="media-co")
+        for user in (self.member, self.other):
+            WorkspaceMember.objects.create(
+                workspace=self.workspace, user=user, role=WorkspaceMember.Role.MEMBER
+            )
+        self.s3 = MagicMock()
+        self.s3.generate_presigned_url.return_value = "https://bucket.example/put"
+        patcher = patch("document.storage.get_s3_client", return_value=self.s3)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _user(self, email: str):
+        return User.objects.create_user(
+            email=email, password="password1234!", status=User.UserStatusChoice.ACTIVE
+        )
+
+    def _headers(self, user, *, mcp: bool = False) -> dict[str, str]:
+        token, _expires = get_access_token({"user_id": user.id, "env": settings.DJANGO_ENV_NAME})
+        headers = {"Authorization": f"Bearer {token}"}
+        if mcp:
+            headers["X-KOC-Client"] = "mcp"
+        return headers
+
+    def _link(self, user=None, folder_id=None, space_kind="shared") -> dict:
+        return uploads.create_upload_link(
+            user or self.member, self.workspace.id, folder_id, space_kind
+        )
+
+    @staticmethod
+    def _token(link: dict) -> str:
+        return link["url"].rsplit("/", 1)[-1]
+
+    def _upload(self, token: str, name: str, size: int = 5) -> dict:
+        ticket = uploads.create_link_ticket(token, name, "", size)
+        self.s3.head_object.return_value = {"ContentLength": size}
+        return uploads.complete_link_upload(ticket["ticket"])
+
+    @contextmanager
+    def _chat(self, *contents: bytes, status: int = 200):
+        """ChatGPT 첨부 주소 응답을 차례대로 흉내 냅니다."""
+        responses = [httpx.Response(status, content=content) for content in contents]
+
+        @contextmanager
+        def stream(*_args, **_kwargs):
+            yield responses.pop(0)
+
+        with patch("document.uploads.httpx.stream", side_effect=stream) as mocked:
+            yield mocked
+
+    # 업로드 링크
+
+    def test_link_defaults_to_space_root_and_names_location(self):
+        shared = self._link()
+        self.assertEqual(shared["location"], "공유 문서함")
+        self.assertEqual(shared["expires_in"], 1800)
+        self.assertTrue(shared["url"].startswith(f"{settings.BASE_URL}/media/upload/"))
+        self.assertEqual(self._link(space_kind="personal")["location"], "내 문서함")
+        folder = create_folder(self.member, self.workspace.id, shared["folder_id"], "현장 사진")
+        self.assertEqual(self._link(folder_id=folder["id"])["location"], "공유 문서함/현장 사진")
+
+    def test_link_needs_membership_and_visible_folder(self):
+        with self.assertRaises(HttpError) as denied:
+            self._link(user=self.outsider)
+        self.assertEqual(denied.exception.status_code, 403)
+        personal = ensure_spaces(self.member, self.workspace.id)[1]
+        with self.assertRaises(HttpError) as hidden:
+            self._link(user=self.other, folder_id=personal["root_folder_id"])
+        self.assertEqual(hidden.exception.status_code, 404)
+
+    def test_link_upload_registers_file_for_link_owner(self):
+        token = self._token(self._link())
+        saved = self._upload(token, unicodedata.normalize("NFD", "현장.mp4"))
+        self.assertEqual(saved["original_filename"], "현장.mp4")
+        self.assertEqual(saved["content_type"], "video/mp4")
+        file = DocumentFile.objects.get(id=saved["id"])
+        self.assertEqual(file.uploaded_by_id, self.member.id)
+
+        again = self._upload(token, "현장.mp4")
+        self.assertEqual(again["original_filename"], "현장 (2).mp4")
+
+    def test_ticket_cannot_be_registered_twice_or_without_upload(self):
+        token = self._token(self._link())
+        ticket = uploads.create_link_ticket(token, "a.txt", "text/plain", 5)["ticket"]
+        self.s3.head_object.side_effect = ClientError({"Error": {"Code": "404"}}, "HeadObject")
+        with self.assertRaises(HttpError) as missing:
+            uploads.complete_link_upload(ticket)
+        self.assertEqual(missing.exception.status_code, 400)
+        self.s3.head_object.side_effect = None
+        self.s3.head_object.return_value = {"ContentLength": 6}
+        with self.assertRaises(HttpError) as resized:
+            uploads.complete_link_upload(ticket)
+        self.assertEqual(resized.exception.status_code, 400)
+        self.s3.head_object.return_value = {"ContentLength": 5}
+        uploads.complete_link_upload(ticket)
+        with self.assertRaises(HttpError):
+            uploads.complete_link_upload(ticket)
+        self.assertEqual(DocumentFile.objects.count(), 1)
+
+    def test_link_stops_after_expiry_tampering_or_lost_access(self):
+        token = self._token(self._link())
+        with patch("django.core.signing.time.time", return_value=time.time() + 1801):
+            with self.assertRaises(HttpError) as expired:
+                uploads.open_upload_link(token)
+        self.assertEqual(expired.exception.status_code, 410)
+        with self.assertRaises(HttpError) as tampered:
+            uploads.open_upload_link(token[:-1] + ("a" if token[-1] != "a" else "b"))
+        self.assertEqual(tampered.exception.status_code, 400)
+        # 링크 토큰을 등록 티켓으로 쓸 수 없습니다.
+        with self.assertRaises(HttpError):
+            uploads.complete_link_upload(token)
+
+        self.member.status = User.UserStatusChoice.SUSPENDED
+        self.member.save()
+        with self.assertRaises(HttpError) as suspended:
+            uploads.open_upload_link(token)
+        self.assertEqual(suspended.exception.status_code, 403)
+        self.member.status = User.UserStatusChoice.ACTIVE
+        self.member.save()
+        WorkspaceMember.objects.get(user=self.member).delete()
+        with self.assertRaises(HttpError) as removed:
+            uploads.open_upload_link(token)
+        self.assertEqual(removed.exception.status_code, 403)
+
+    async def test_page_and_link_api_work_without_login(self):
+        link = await sync_to_async(self._link)()
+        token = self._token(link)
+        page = await self.async_client.get(f"/media/upload/{token}")
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "공유 문서함")
+        self.assertContains(page, "전 직원이 볼 수 있습니다")
+        self.assertEqual(page["Referrer-Policy"], "no-referrer")
+        self.assertEqual(page["Cache-Control"], "no-store")
+        self.assertIn("script-src 'nonce-", page["Content-Security-Policy"])
+
+        ticket = await self.async_client.post(
+            f"/api/v1/document-link/{token}/ticket",
+            {"file_name": "메모.txt", "content_type": "text/plain", "size": 5},
+            content_type="application/json",
+        )
+        self.assertEqual(ticket.status_code, 200, ticket.content)
+        self.s3.head_object.return_value = {"ContentLength": 5}
+        saved = await self.async_client.post(
+            "/api/v1/document-link/complete",
+            {"ticket": ticket.json()["ticket"]},
+            content_type="application/json",
+        )
+        self.assertEqual(saved.status_code, 201, saved.content)
+        self.assertEqual(saved.json()["original_filename"], "메모.txt")
+
+        broken = await self.async_client.get("/media/upload/nope")
+        self.assertEqual(broken.status_code, 400)
+        self.assertContains(broken, "업로드 링크가 올바르지 않습니다", status_code=400)
+
+    # 대화 첨부
+
+    def test_attachments_are_saved_with_hash(self):
+        with self._chat(b"png-bytes", b"other"):
+            result = uploads.save_attachments(
+                self.member,
+                self.workspace.id,
+                [chat_file("image.png"), chat_file("image.png")],
+                None,
+                "shared",
+            )
+        self.assertEqual(result["failed"], [])
+        self.assertEqual(
+            [item["original_filename"] for item in result["saved"]], ["image.png", "image (2).png"]
+        )
+        self.assertEqual(result["location"], "공유 문서함")
+        file = DocumentFile.objects.get(id=result["saved"][0]["id"])
+        self.assertEqual(file.size, 9)
+        self.assertEqual(file.content_hash, hashlib.sha256(b"png-bytes").hexdigest())
+        self.assertEqual(self.s3.upload_file.call_count, 2)
+
+    def test_attachment_failure_keeps_other_files(self):
+        with self._chat(b"ok") as stream:
+            result = uploads.save_attachments(
+                self.member,
+                self.workspace.id,
+                [chat_file("내부.png", url="https://169.254.169.254/x"), chat_file("정상.png")],
+                None,
+                "personal",
+            )
+        self.assertEqual(stream.call_count, 1)
+        self.assertEqual([item["original_filename"] for item in result["saved"]], ["정상.png"])
+        self.assertEqual(result["failed"][0]["file_name"], "내부.png")
+
+    def test_attachment_limits(self):
+        cases = (
+            ({"MAX_ATTACHMENT_BYTES": 3}, b"1234", 200, "100MB"),
+            ({"ATTACHMENT_DEADLINE_SECONDS": -1.0}, b"1234", 200, "시간"),
+            ({"MAX_ATTACHMENTS": 10}, b"", 200, "빈 파일"),
+            ({"MAX_ATTACHMENTS": 10}, b"gone", 403, "다시 첨부"),
+        )
+        for limits, content, status, message in cases:
+            with self.subTest(message), self._chat(content, status=status):
+                with patch.multiple(uploads, **limits):
+                    result = uploads.save_attachments(
+                        self.member, self.workspace.id, [chat_file()], None, "shared"
+                    )
+                self.assertEqual(result["saved"], [])
+                self.assertIn(message, result["failed"][0]["detail"])
+        self.assertEqual(DocumentFile.objects.count(), 0)
+        self.s3.upload_file.assert_not_called()
+
+    def test_attachment_without_name_gets_extension(self):
+        with self._chat(b"x"):
+            result = uploads.save_attachments(
+                self.member, self.workspace.id, [chat_file(name="")], None, "shared"
+            )
+        self.assertEqual(result["saved"][0]["original_filename"], "첨부 1.png")
+
+    # MCP 등록
+
+    async def test_mcp_register_requires_uploaded_object(self):
+        link = await sync_to_async(self._link)()
+        base = f"/api/v1/document/{self.workspace.id}"
+        headers = self._headers(self.member, mcp=True)
+        upload = await self.async_client.post(
+            f"{base}/upload",
+            {"folder_id": link["folder_id"], "file_name": "a.txt", "content_type": "text/plain", "size": 5},
+            content_type="application/json",
+            headers=headers,
+        )
+        body = {
+            "folder_id": link["folder_id"],
+            "object_key": upload.json()["object_key"],
+            "original_filename": "a.txt",
+            "content_type": "text/plain",
+            "size": 5,
+        }
+        self.s3.head_object.side_effect = ClientError({"Error": {"Code": "404"}}, "HeadObject")
+        missing = await self.async_client.post(
+            f"{base}/file", body, content_type="application/json", headers=headers
+        )
+        self.assertEqual(missing.status_code, 400, missing.content)
+        self.s3.head_object.side_effect = None
+        self.s3.head_object.return_value = {"ContentLength": 5}
+        saved = await self.async_client.post(
+            f"{base}/file", body, content_type="application/json", headers=headers
+        )
+        self.assertEqual(saved.status_code, 201, saved.content)

@@ -132,3 +132,35 @@ class McpEndToEndTests(TransactionTestCase):
         ok, me = await self._call(self.member, "me", {})
         self.assertTrue(ok, me)
         self.assertEqual(set(me) - {"email", "name", "nickname", "is_employee", "unread_notification_count"}, set())
+
+    async def test_media_upload_tools(self):
+        result = await self._rpc(self.member, "tools/list")
+        tools = {tool["name"]: tool for tool in result["tools"]}
+        attachment = tools["document_upload_attachment"]
+        self.assertEqual(attachment["_meta"]["openai/fileParams"], ["files"])
+        self.assertIn("files", attachment["inputSchema"]["properties"])
+        self.assertNotIn("openai/fileParams", tools["document_upload_link"]["_meta"])
+
+        path_params = {"workspace_id": self.workspace.id}
+        ok, link = await self._call(
+            self.member,
+            "document_upload_link",
+            {"path_params": path_params, "body": {"space_kind": "shared"}},
+        )
+        self.assertTrue(ok, link)
+        self.assertEqual(link["location"], "공유 문서함")
+        self.assertIn("/media/upload/", link["url"])
+
+        # 최상위 files가 API까지 가고, 허용하지 않은 주소는 서버가 열지 않습니다.
+        ok, saved = await self._call(
+            self.member,
+            "document_upload_attachment",
+            {
+                "files": [{"download_url": "https://127.0.0.1/a", "file_id": "file_1", "file_name": "a.png"}],
+                "path_params": path_params,
+            },
+        )
+        self.assertTrue(ok, saved)
+        self.assertEqual(saved["location"], "내 문서함")
+        self.assertEqual(saved["saved"], [])
+        self.assertEqual(saved["failed"][0]["file_name"], "a.png")

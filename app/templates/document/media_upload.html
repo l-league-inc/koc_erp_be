@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>KOC ERP 미디어 올리기</title>
+    {# mcp/oauth_login.html과 같은 색·간격을 씁니다. #}
+    <style nonce="{{ nonce }}">
+      * { box-sizing: border-box; }
+      body {
+        margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+        padding: 40px 16px; background: #e8e8e8; color: #333; word-break: keep-all;
+        font-family: "Pretendard", "Noto Sans KR", -apple-system, BlinkMacSystemFont, sans-serif;
+      }
+      .card { width: 100%; max-width: 520px; background: #fff; border-radius: 20px; padding: 40px 32px; }
+      .logo-wrap { display: flex; justify-content: center; margin-bottom: 28px; }
+      .logo { height: 48px; width: auto; }
+      h1 { margin: 0 0 8px; font-size: 18px; font-weight: 600; text-align: center; }
+      .hint { margin: 0; font-size: 13px; line-height: 1.6; color: #6b6b6b; text-align: center; }
+      .location { color: #333; font-weight: 600; }
+      .drop {
+        display: block; width: 100%; margin-top: 24px; padding: 40px 16px; border: 2px dashed #ccc;
+        border-radius: 12px; background: #f5f5f5; text-align: center; cursor: pointer;
+        font: inherit; font-size: 15px; color: #333;
+      }
+      .drop small { display: block; margin-top: 6px; font-size: 12px; color: #6b6b6b; }
+      .drop:hover, .drop:focus-visible, .drop.over { border-color: #3d3d3d; background: #eee; outline: none; }
+      ul { margin: 16px 0 0; padding: 0; list-style: none; }
+      li { padding: 12px 0; border-bottom: 1px solid #eee; font-size: 14px; }
+      .name { display: block; overflow-wrap: anywhere; }
+      .state { display: block; margin-top: 4px; font-size: 12px; color: #6b6b6b; }
+      .ok .state { color: #1a7f46; }
+      .fail .state, .notice { color: #d0303f; }
+      progress { width: 100%; height: 6px; margin-top: 6px; accent-color: #3d3d3d; }
+      .notice { margin: 0; font-size: 14px; line-height: 1.6; text-align: center; }
+      .done { margin: 20px 0 0; font-size: 14px; line-height: 1.6; text-align: center; }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <div class="logo-wrap">{% include "mcp/_koc_logo.html" %}</div>
+      {% if error %}
+      <p class="notice" role="alert">{{ error }}</p>
+      {% else %}
+      <h1>미디어에 파일 올리기</h1>
+      <p class="hint">
+        저장 위치 <span class="location">{{ location }}</span><br />
+        {{ account }} 계정으로 저장됩니다.
+        {% if shared %}전 직원이 볼 수 있습니다.{% else %}본인만 볼 수 있습니다.{% endif %}
+      </p>
+      <button type="button" id="drop" class="drop">
+        파일을 끌어다 놓거나 눌러서 고르세요
+        <small>여러 파일 가능 · 파일마다 1GB까지</small>
+      </button>
+      <input id="picker" type="file" multiple hidden />
+      <ul id="list" aria-live="polite"></ul>
+      <p id="done" class="done" hidden>다 올렸습니다. 이 창을 닫고 대화로 돌아가세요.</p>
+      {{ config|json_script:"config" }}
+      <script nonce="{{ nonce }}">
+        const config = JSON.parse(document.getElementById("config").textContent);
+        const drop = document.getElementById("drop");
+        const picker = document.getElementById("picker");
+        const list = document.getElementById("list");
+        const done = document.getElementById("done");
+        const queue = [];
+        let busy = false;
+
+        async function post(url, body) {
+          const response = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          });
+          const data = await response.json().catch(() => ({}));
+          if (response.ok) return data;
+          throw new Error(typeof data.detail === "string" ? data.detail : "요청을 처리하지 못했습니다.");
+        }
+
+        function put(ticket, file, onProgress) {
+          return new Promise((resolve, reject) => {
+            const request = new XMLHttpRequest();
+            request.open("PUT", ticket.upload_url);
+            request.setRequestHeader("Content-Type", ticket.content_type);
+            request.upload.onprogress = (event) => onProgress(event.loaded / event.total);
+            request.onload = () =>
+              request.status === 200 ? resolve() : reject(new Error("파일을 올리지 못했습니다."));
+            request.onerror = () => reject(new Error("연결이 끊겨 올리지 못했습니다."));
+            request.send(file);
+          });
+        }
+
+        function addRow(file) {
+          const row = document.createElement("li");
+          const name = document.createElement("span");
+          const state = document.createElement("span");
+          const bar = document.createElement("progress");
+          name.className = "name";
+          state.className = "state";
+          name.textContent = file.name;
+          state.textContent = "기다리는 중";
+          bar.max = 1;
+          bar.value = 0;
+          bar.setAttribute("aria-label", `${file.name} 진행률`);
+          row.append(name, state, bar);
+          list.append(row);
+          return { row, name, state, bar };
+        }
+
+        async function upload({ file, view }) {
+          try {
+            if (file.size < 1 || file.size > config.maxBytes) {
+              throw new Error("파일 크기는 1바이트 이상 1GB 이하여야 합니다.");
+            }
+            view.state.textContent = "올리는 중";
+            const ticket = await post(config.ticketUrl, {
+              file_name: file.name,
+              content_type: file.type,
+              size: file.size,
+            });
+            await put(ticket, file, (ratio) => {
+              view.bar.value = ratio;
+            });
+            const saved = await post(config.completeUrl, { ticket: ticket.ticket });
+            view.row.className = "ok";
+            view.name.textContent = saved.original_filename;
+            view.state.textContent = "저장했습니다";
+          } catch (error) {
+            view.row.className = "fail";
+            view.state.textContent = error.message;
+          }
+          view.bar.remove();
+        }
+
+        async function add(files) {
+          done.hidden = true;
+          for (const file of files) queue.push({ file, view: addRow(file) });
+          if (busy) return;
+          busy = true;
+          while (queue.length) await upload(queue.shift());
+          busy = false;
+          done.hidden = list.querySelector(".ok") === null || list.querySelector(".fail") !== null;
+        }
+
+        drop.addEventListener("click", () => picker.click());
+        picker.addEventListener("change", () => {
+          add([...picker.files]);
+          picker.value = "";
+        });
+        // 버튼 밖에 놓아도 브라우저가 파일을 열지 않고 올리게 합니다.
+        document.addEventListener("dragover", (event) => {
+          event.preventDefault();
+          drop.classList.add("over");
+        });
+        document.addEventListener("dragleave", () => drop.classList.remove("over"));
+        document.addEventListener("drop", (event) => {
+          event.preventDefault();
+          drop.classList.remove("over");
+          add([...event.dataTransfer.files]);
+        });
+        window.addEventListener("beforeunload", (event) => {
+          if (busy) event.preventDefault();
+        });
+      </script>
+      {% endif %}
+    </main>
+  </body>
+</html>

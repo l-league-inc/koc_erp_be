@@ -165,6 +165,7 @@ kind: read 조회, write 본인 범위 추가·수정, decide 관리자 결정(d
 | `workbot_list`, `workbot_stats`, `workbot_runs` | `GET /api/v1/workbot...` | read | |
 | `workbot_create`, `workbot_update`, `workbot_run`, `workbot_run_confirm` | `/api/v1/workbot...` | write | 수정·실행·확정은 만든 사람이나 관리자 |
 | `document_spaces`, `document_folders`, `document_files`, `document_search`, `document_get`, `document_mail_history`, `document_download` | `/api/v1/document/{workspace_id}/...` | read | 개인 문서함은 본인만 |
+| `document_upload_link`, `document_upload_attachment`, `document_upload`, `document_register` | `POST /api/v1/document/{workspace_id}/upload-link`, `/attachment`, `/upload`, `/file` | write | 미디어 올리기. 첨부는 ChatGPT 전용. 덮어쓰기 없음 |
 | `mail_accounts`, `mail_list`, `mail_get` | `GET /api/v1/mail/...` | read | 본인 계정 |
 | `mail_send` | `POST /api/v1/mail/send` | send | 확인 후 한 번. 받은 메일 첨부·문서함 파일을 붙이고 답장을 원본에 이을 수 있음 |
 | `estimate_draft`, `estimate_from_instruction`, `estimate_pdf` | `POST /api/v1/estimate/documents/.../json` | write | 레코드 저장 없음 |
@@ -180,7 +181,7 @@ kind: read 조회, write 본인 범위 추가·수정, decide 관리자 결정(d
 - 모든 DELETE, 블록 통째 저장(PUT), 블록·속성·보기·템플릿 수정, 페이지 이동·복원·복제, 휴지통 복원
 - 멤버 등록·역할 변경·관리 목록, 퇴사·복직, 연차 부여·취소·기준 변경, 휴가·야근 개별 결정 API(`approval_decide`로 통합)
 - 앱 대화(`/api/v1/agent`), 워크봇 초안(LLM), 대시보드 메일 요약(LLM·타인 메일)
-- 알림 읽음 처리(GET 쓰기), 메일 계정 등록·삭제, 업로드 URL, `/api/v1/auth` 쓰기
+- 알림 읽음 처리(GET 쓰기), 메일 계정 등록·삭제, 문서 내용 교체·본문 이미지 업로드 URL, `/api/v1/auth` 쓰기
 
 ## Hermes
 

@@ -23,7 +23,9 @@ from employee.api import router as employee_router
 from leave.api import router as leave_router
 from approval.api import router as approval_router
 from dashboard.api import router as dashboard_router
+from document.api import link_router as document_link_router
 from document.api import router as document_router
+from document.views import media_upload_page
 from estimate.api import router as estimate_router
 from repair.api import router as repair_router
 from drive.api import router as drive_router
@@ -99,6 +101,7 @@ base_api.add_router("api/v1/agent", agent_router)
 base_api.add_router("api/v1/search", search_router)
 base_api.add_router("api/v1/workbot", workbot_router)
 base_api.add_router("api/v1/document", document_router)
+base_api.add_router("api/v1/document-link", document_link_router)
 base_api.add_router("api/v1/mail", mail_router)
 base_api.add_router("api/v1/dashboard", dashboard_router)
 base_api.add_router("api/v1/estimate", estimate_router)
@@ -133,6 +136,7 @@ urlpatterns = [
     path("oauth/apple/callback", oauth_apple_callback, name="oauth-apple-callback"),
     path("oauth/register", oauth_register, name="oauth-register"),
     path("oauth/token", oauth_token, name="oauth-token"),
+    path("media/upload/<str:token>", media_upload_page, name="media-upload"),
     path("wiki/", include("wiki.urls")),
     path("admin/", admin.site.urls),
     path("", base_api.urls),

@@ -3,6 +3,8 @@ import os
 import re
 import tempfile
 
+from boto3.exceptions import S3UploadFailedError
+from botocore.exceptions import BotoCoreError, ClientError
 from django.conf import settings
 from ninja.errors import HttpError
 
@@ -149,6 +151,32 @@ def presign_get(object_key: str, filename: str, expires_in: int = PRESIGN_EXPIRE
         raise
     except Exception:
         raise HttpError(502, "저장소 URL을 만들지 못했습니다.") from None
+
+
+def assert_uploaded(workspace_id: int, object_key: str, size: int) -> None:
+    """등록하기 전에 저장소에 같은 크기의 파일이 있는지 확인합니다."""
+    assert_object_key(workspace_id, object_key)
+    try:
+        head = get_s3_client().head_object(Bucket=_bucket(), Key=object_key)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") in {"404", "NoSuchKey", "NotFound"}:
+            raise HttpError(
+                400, "저장소에 올린 파일이 없습니다. upload_url에 먼저 올린 뒤 등록합니다."
+            ) from None
+        raise HttpError(502, "저장소에서 파일을 확인하지 못했습니다.") from None
+    except BotoCoreError:
+        raise HttpError(502, "저장소에서 파일을 확인하지 못했습니다.") from None
+    if head["ContentLength"] != size:
+        raise HttpError(400, "올린 파일의 크기가 요청한 크기와 다릅니다.")
+
+
+def upload_from_path(path: str, object_key: str, content_type: str) -> None:
+    try:
+        get_s3_client().upload_file(
+            path, _bucket(), object_key, ExtraArgs={"ContentType": content_type}
+        )
+    except (BotoCoreError, ClientError, S3UploadFailedError):
+        raise HttpError(502, "저장소에 파일을 올리지 못했습니다.") from None
 
 
 def download_to_temp(object_key: str, suffix: str) -> str:

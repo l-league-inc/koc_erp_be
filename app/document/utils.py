@@ -48,6 +48,19 @@ def ensure_spaces(user, workspace_id: int) -> list[dict]:
     return [serialize_space(shared), serialize_space(personal)]
 
 
+def find_folder(
+    user, workspace_id: int, folder_id: int | None, space_kind: str
+) -> DocumentFolder:
+    """폴더를 고르지 않으면 공유 또는 내 문서함의 최상위 폴더입니다."""
+    if folder_id is not None:
+        _membership, folder = _get_folder(user, workspace_id, folder_id)
+        return folder
+    membership = get_membership(user, workspace_id)
+    if space_kind == DocumentSpace.Kind.SHARED:
+        return _root_folder(_ensure_shared(membership.workspace, user))
+    return _root_folder(_ensure_personal(membership.workspace, user))
+
+
 def list_folders(user, workspace_id: int, space_id: int, parent_id: int | None) -> list[dict]:
     _membership, space = _get_space(user, workspace_id, space_id)
     if parent_id is None:

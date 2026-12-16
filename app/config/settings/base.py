@@ -39,6 +39,12 @@ MCP_OAUTH_EXTRA_REDIRECT_URIS = os.getenv("MCP_OAUTH_EXTRA_REDIRECT_URIS", "")
 MCP_CLAUDE_CODE_CLIENT_ID = os.getenv(
     "MCP_CLAUDE_CODE_CLIENT_ID", "koc-erp-claude-code"
 ).strip()
+# ChatGPT가 첨부 파일을 넘길 때 쓰는 주소의 도메인입니다. 하위 도메인도 허용합니다.
+MCP_ATTACHMENT_HOSTS = [
+    host.strip().lower()
+    for host in os.getenv("MCP_ATTACHMENT_HOSTS", "oaiusercontent.com").split(",")
+    if host.strip()
+]
 OPENAI_APPS_CHALLENGE_TOKEN = os.getenv(
     "OPENAI_APPS_CHALLENGE_TOKEN",
     "b6iX0RdyLRruUa6Bivr8T96asm7XmB__s_4Z8du2abQ",

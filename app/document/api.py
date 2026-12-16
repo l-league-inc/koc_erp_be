@@ -4,25 +4,41 @@ from ninja.errors import HttpError
 
 from api.security import jwt_auth
 from document.inbound import (
+    AttachmentSaveSchema,
     FileCreateSchema,
     FileReplaceSchema,
     FileReplaceUploadSchema,
     FileUpdateSchema,
     FolderCreateSchema,
     FolderUpdateSchema,
+    LinkCompleteSchema,
+    LinkTicketSchema,
     UploadRequestSchema,
+    UploadTargetSchema,
 )
+from document.models import DocumentDownload
 from document.outbound import (
+    AttachmentSaveResponseSchema,
     ChangeListResponseSchema,
     DownloadResponseSchema,
     FileDetailResponseSchema,
     FileResponseSchema,
     FolderResponseSchema,
+    LinkTicketResponseSchema,
     MailLogResponseSchema,
+    SavedFileSchema,
     SearchHitSchema,
     SpaceResponseSchema,
     SyncCursorResponseSchema,
+    UploadLinkResponseSchema,
     UploadResponseSchema,
+)
+from document.uploads import (
+    complete_link_upload,
+    create_link_ticket,
+    create_upload_link,
+    register_uploaded_file,
+    save_attachments,
 )
 from document.utils import (
     client_source,
@@ -49,6 +65,7 @@ from document.utils import (
 )
 
 router = Router(tags=["Document"])
+link_router = Router(tags=["Document"])
 
 
 def _dump(payload, *, exclude_unset: bool = False) -> dict:
@@ -353,5 +370,64 @@ async def list_file_api(request, workspace_id: int, folder_id: int):
     auth=jwt_auth,
 )
 async def create_file_api(request, workspace_id: int, payload: FileCreateSchema):
-    created = await sync_to_async(create_file)(request.auth, workspace_id, _dump(payload))
+    from_mcp = client_source(request) == DocumentDownload.Source.MCP
+    register = register_uploaded_file if from_mcp else create_file
+    created = await sync_to_async(register)(request.auth, workspace_id, _dump(payload))
     return 201, created
+
+
+@router.post(
+    "/{workspace_id}/upload-link",
+    summary="[C] 업로드 링크 생성",
+    description=(
+        "브라우저에서 파일을 끌어다 놓아 올리는 링크를 만듭니다. 로그인 없이 열리고 30분 동안 정해진 폴더에 올리기만 됩니다. "
+        "여러 파일을 올릴 수 있고 파일마다 1GB까지입니다. 같은 이름이 있으면 덮어쓰지 않고 번호를 붙입니다."
+    ),
+    response=UploadLinkResponseSchema,
+    auth=jwt_auth,
+)
+async def create_upload_link_api(request, workspace_id: int, payload: UploadTargetSchema):
+    return await sync_to_async(create_upload_link)(
+        request.auth, workspace_id, payload.folder_id, payload.space_kind
+    )
+
+
+@router.post(
+    "/{workspace_id}/attachment",
+    summary="[C] 대화 첨부 저장",
+    description=(
+        "ChatGPT 대화에 첨부한 파일을 문서함에 저장합니다. 한 번에 10개, 파일마다 100MB까지입니다. "
+        "저장한 파일은 saved, 실패한 파일과 이유는 failed입니다. 같은 이름이 있으면 덮어쓰지 않고 번호를 붙입니다."
+    ),
+    response=AttachmentSaveResponseSchema,
+    auth=jwt_auth,
+)
+async def save_attachment_api(request, workspace_id: int, payload: AttachmentSaveSchema):
+    data = _dump(payload)
+    return await sync_to_async(save_attachments)(
+        request.auth, workspace_id, data["files"], data["folder_id"], data["space_kind"]
+    )
+
+
+@link_router.post(
+    "/complete",
+    summary="[C] 업로드 링크 파일 등록",
+    description="업로드 페이지가 PUT을 마친 파일을 등록합니다. ticket은 파일마다 받은 값입니다.",
+    response={201: SavedFileSchema},
+    auth=None,
+)
+async def complete_link_upload_api(request, payload: LinkCompleteSchema):
+    return 201, await sync_to_async(complete_link_upload)(payload.ticket)
+
+
+@link_router.post(
+    "/{token}/ticket",
+    summary="[C] 업로드 링크 파일 URL",
+    description="업로드 페이지가 파일 하나를 올릴 URL을 받습니다. 로그인 대신 링크의 서명을 확인합니다.",
+    response=LinkTicketResponseSchema,
+    auth=None,
+)
+async def create_link_ticket_api(request, token: str, payload: LinkTicketSchema):
+    return await sync_to_async(create_link_ticket)(
+        token, payload.file_name, payload.content_type, payload.size
+    )

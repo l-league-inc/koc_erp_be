@@ -4,7 +4,7 @@ title: Claude Code 플러그인
 
 # Claude Code 플러그인
 
-Claude Code에서 KOC ERP MCP(`/mcp`)를 쓰는 사내 플러그인입니다(현재 0.2.0). 도구 목록, 권한 원칙, 제한은 ChatGPT 커넥터와 같습니다. [workspace.md](workspace.md)의 MCP 절을 보세요.
+Claude Code에서 KOC ERP MCP(`/mcp`)를 쓰는 사내 플러그인입니다(현재 0.3.0). 도구 목록, 권한 원칙, 제한은 ChatGPT 커넥터와 같습니다. [workspace.md](workspace.md)의 MCP 절을 보세요.
 
 | 항목 | 값 |
 |------|----|
@@ -36,7 +36,22 @@ Claude Code에서 KOC ERP MCP(`/mcp`)를 쓰는 사내 플러그인입니다(현
 | `leave` | 연차 잔여, 휴가·출장·지출·구매 신청 |
 | `approval` | 관리자 결재 대기 확인, 승인·반려(대상과 결과를 확인받은 뒤 한 건씩) |
 | `workspace-records` | 레코드 조회·생성·수정, 댓글, 문서 페이지, 대시보드 |
+| `media` | 미디어(회사 문서함)에 파일 올리기, 찾아서 내려받기 |
 | `documents-mail` | 회사 문서 검색·읽기, 메일 조회·발송, 견적서 작성·발송 |
+
+## 미디어 올리기·받기
+
+앱 사이드바의 미디어는 회사 문서함입니다. 쓰는 앱에 따라 올리는 방법이 다릅니다.
+
+| 앱 | 사용자가 하는 일 | 도구 |
+|----|------------------|------|
+| ChatGPT | 대화에 파일을 첨부하고 "공유 문서함에 저장해줘" | `document_upload_attachment` (10개, 파일마다 100MB) |
+| Claude Code | "이 폴더의 사진.png 미디어에 올려줘" | `document_upload` → `curl` → `document_register` (1GB) |
+| Claude Desktop, claude.ai, 큰 파일 | "미디어에 파일 올릴래" → 받은 링크를 열어 파일을 끌어다 놓기 | `document_upload_link` (30분, 파일마다 1GB) |
+
+받기는 모두 같습니다. "○○ 파일 받아줘"라고 하면 `document_download`의 링크를 보여 줍니다. 작은 파일은 5분 뒤 만료됩니다.
+
+ChatGPT는 도구 목록을 저장해 두므로, 서버를 배포한 뒤 커넥터 설정에서 도구를 새로고침해야 새 도구가 보입니다. Claude 플러그인은 0.3.0으로 올려야 `media` 스킬이 들어옵니다. 계약은 [document_frontend.md](document_frontend.md)의 MCP 절에 있습니다.
 
 ## Claude Desktop · claude.ai
 

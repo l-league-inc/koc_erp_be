@@ -80,6 +80,7 @@ class LinkTicketSchema(Schema):
     file_name: str
     content_type: str = ""
     size: int
+    folder_id: Optional[int] = None
 
 
 class LinkCompleteSchema(Schema):

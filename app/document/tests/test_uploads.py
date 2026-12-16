@@ -203,6 +203,42 @@ class MediaUploadTests(TestCase):
         self.assertEqual(broken.status_code, 400)
         self.assertContains(broken, "업로드 링크가 올바르지 않습니다", status_code=400)
 
+    def test_link_can_choose_another_folder_in_same_space_only(self):
+        link = self._link()
+        token = self._token(link)
+        site = create_folder(self.member, self.workspace.id, link["folder_id"], "현장")
+        photos = create_folder(self.member, self.workspace.id, site["id"], "사진")
+        personal = ensure_spaces(self.member, self.workspace.id)[1]["root_folder_id"]
+
+        root = uploads.browse_link_folder(token, None)
+        self.assertIsNone(root["parent_id"])
+        self.assertEqual(root["folders"], [{"id": site["id"], "name": "현장"}])
+        inner = uploads.browse_link_folder(token, photos["id"])
+        self.assertEqual(inner["location"], "공유 문서함/현장/사진")
+        self.assertEqual((inner["parent_id"], inner["folders"]), (site["id"], []))
+
+        ticket = uploads.create_link_ticket(token, "a.png", "", 5, photos["id"])["ticket"]
+        self.s3.head_object.return_value = {"ContentLength": 5}
+        saved = uploads.complete_link_upload(ticket)
+        self.assertEqual(saved["path"], "현장/사진/a.png")
+
+        # 본인 폴더라도 공유 링크로는 개인 문서함을 보거나 쓸 수 없습니다.
+        for blocked in (
+            lambda: uploads.browse_link_folder(token, personal),
+            lambda: uploads.create_link_ticket(token, "a.png", "", 5, personal),
+        ):
+            with self.assertRaises(HttpError) as denied:
+                blocked()
+            self.assertEqual(denied.exception.status_code, 404)
+
+    async def test_folder_api_needs_valid_link(self):
+        token = self._token(await sync_to_async(self._link)())
+        opened = await self.async_client.get(f"/api/v1/document-link/{token}/folder")
+        self.assertEqual(opened.status_code, 200, opened.content)
+        self.assertEqual(opened.json()["location"], "공유 문서함")
+        broken = await self.async_client.get("/api/v1/document-link/nope/folder")
+        self.assertEqual(broken.status_code, 400)
+
     # 대화 첨부
 
     def test_attachments_are_saved_with_hash(self):

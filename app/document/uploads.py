@@ -1,6 +1,6 @@
 """ChatGPT·Claude에서 미디어(문서함)로 파일을 올리는 방법입니다.
 
-- 업로드 링크: 로그인 없이 브라우저로 여는 짧은 주소입니다. 정해진 폴더에 올리는 것만 됩니다.
+- 업로드 링크: 로그인 없이 브라우저로 여는 짧은 주소입니다. 같은 문서함의 폴더를 골라 올리는 것만 됩니다.
 - 대화 첨부: ChatGPT가 넘긴 임시 주소에서 서버가 내려받아 저장합니다.
 - 텍스트: 대화에서 쓴 내용을 그대로 파일로 저장합니다.
 """
@@ -34,7 +34,7 @@ from document.storage import (
     upload_bytes,
     upload_from_path,
 )
-from document.utils import create_file, create_upload, find_folder, folder_path
+from document.utils import create_file, create_upload, find_folder, folder_path, list_folders
 
 logger = logging.getLogger("document")
 User = get_user_model()
@@ -103,13 +103,39 @@ def open_upload_link(token: str) -> UploadLink:
     return UploadLink(user=user, workspace_id=data["workspace"], folder=folder)
 
 
-def create_link_ticket(token: str, file_name: str, content_type: str, size: int) -> dict:
+def _link_folder(link: UploadLink, folder_id: int | None) -> DocumentFolder:
+    """링크를 만든 문서함 밖은 고를 수 없습니다. 공유 링크로 개인 폴더가 보이면 안 됩니다."""
+    if folder_id is None:
+        return link.folder
+    folder = find_folder(link.user, link.workspace_id, folder_id, "")
+    if folder.space_id != link.folder.space_id:
+        raise HttpError(404, "폴더를 찾을 수 없습니다.")
+    return folder
+
+
+def browse_link_folder(token: str, folder_id: int | None) -> dict:
+    """업로드 페이지에서 저장할 폴더를 한 단계씩 고를 때 씁니다. 파일은 보여 주지 않습니다."""
     link = open_upload_link(token)
+    folder = _link_folder(link, folder_id)
+    children = list_folders(link.user, link.workspace_id, folder.space_id, folder.id)
+    return {
+        "id": folder.id,
+        "parent_id": folder.parent_id,
+        "location": folder_label(folder),
+        "folders": [{"id": child["id"], "name": child["name"]} for child in children],
+    }
+
+
+def create_link_ticket(
+    token: str, file_name: str, content_type: str, size: int, folder_id: int | None = None
+) -> dict:
+    link = open_upload_link(token)
+    folder = _link_folder(link, folder_id)
     filename = _filename(file_name)
     upload = create_upload(
         link.user,
         link.workspace_id,
-        link.folder.id,
+        folder.id,
         filename,
         _content_type(content_type, filename),
         size,
@@ -118,7 +144,7 @@ def create_link_ticket(token: str, file_name: str, content_type: str, size: int)
         {
             "user": link.user.id,
             "workspace": link.workspace_id,
-            "folder": link.folder.id,
+            "folder": folder.id,
             "object_key": upload["object_key"],
             "filename": filename,
             "content_type": upload["content_type"],

@@ -25,6 +25,7 @@ from document.outbound import (
     FileDetailResponseSchema,
     FileResponseSchema,
     FolderResponseSchema,
+    LinkFolderResponseSchema,
     LinkTicketResponseSchema,
     MailLogResponseSchema,
     SavedFileSchema,
@@ -36,6 +37,7 @@ from document.outbound import (
     UploadResponseSchema,
 )
 from document.uploads import (
+    browse_link_folder,
     complete_link_upload,
     create_link_ticket,
     create_upload_link,
@@ -383,7 +385,7 @@ async def create_file_api(request, workspace_id: int, payload: FileCreateSchema)
     "/{workspace_id}/upload-link",
     summary="[C] 업로드 링크 생성(바로 저장할 수 없을 때)",
     description=(
-        "브라우저에서 파일을 끌어다 놓아 올리는 링크를 만듭니다. 로그인 없이 열리고 30분 동안 정해진 폴더에 올리기만 됩니다. "
+        "브라우저에서 파일을 끌어다 놓아 올리는 링크를 만듭니다. 로그인 없이 열리고 30분 동안 올리기만 됩니다. 페이지에서 같은 문서함의 다른 폴더를 고를 수 있습니다. "
         "여러 파일을 올릴 수 있고 파일마다 1GB까지입니다. 같은 이름이 있으면 덮어쓰지 않고 번호를 붙입니다."
     ),
     response=UploadLinkResponseSchema,
@@ -453,5 +455,19 @@ async def complete_link_upload_api(request, payload: LinkCompleteSchema):
 )
 async def create_link_ticket_api(request, token: str, payload: LinkTicketSchema):
     return await sync_to_async(create_link_ticket)(
-        token, payload.file_name, payload.content_type, payload.size
+        token, payload.file_name, payload.content_type, payload.size, payload.folder_id
     )
+
+
+@link_router.get(
+    "/{token}/folder",
+    summary="[C] 업로드 링크 폴더 조회",
+    description=(
+        "업로드 페이지에서 저장할 폴더를 고릅니다. 링크를 만든 문서함의 폴더 이름만 돌려주고 파일은 포함하지 않습니다. "
+        "folder_id가 없으면 링크에 정해진 폴더입니다."
+    ),
+    response=LinkFolderResponseSchema,
+    auth=None,
+)
+async def browse_link_folder_api(request, token: str, folder_id: int | None = None):
+    return await sync_to_async(browse_link_folder)(token, folder_id)

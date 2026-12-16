@@ -148,3 +148,15 @@ class LinkTicketResponseSchema(Schema):
     expires_in: int
     estimated_seconds: int
     ticket: str
+
+
+class LinkFolderChildSchema(Schema):
+    id: int
+    name: str
+
+
+class LinkFolderResponseSchema(Schema):
+    id: int
+    parent_id: Optional[int]
+    location: str
+    folders: list[LinkFolderChildSchema]

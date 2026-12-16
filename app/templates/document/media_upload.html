@@ -19,6 +19,25 @@
       h1 { margin: 0 0 8px; font-size: 18px; font-weight: 600; text-align: center; }
       .hint { margin: 0; font-size: 13px; line-height: 1.6; color: #6b6b6b; text-align: center; }
       .location { color: #333; font-weight: 600; }
+      .folder { margin-top: 20px; padding: 12px 16px; border: 1px solid #e5e5e5; border-radius: 12px; }
+      .folder-head { display: flex; align-items: center; gap: 12px; }
+      .folder-now { flex: 1; min-width: 0; font-size: 13px; line-height: 1.5; color: #6b6b6b; overflow-wrap: anywhere; }
+      .location { display: block; font-size: 14px; }
+      .small {
+        flex: none; padding: 8px 12px; border: 1px solid #ccc; border-radius: 8px; background: #fff;
+        font: inherit; font-size: 13px; color: #333; cursor: pointer;
+      }
+      .small:hover, .folders button:hover { background: #f5f5f5; }
+      .small:focus-visible, .folders button:focus-visible { outline: 2px solid #3d3d3d; outline-offset: -2px; }
+      .folders { max-height: 240px; margin-top: 12px; overflow-y: auto; border-top: 1px solid #eee; }
+      .folders li { padding: 0; }
+      .folders ul { margin: 0; }
+      .folders button {
+        width: 100%; padding: 12px 4px; border: 0; background: none; text-align: left;
+        font: inherit; font-size: 14px; color: #333; cursor: pointer; overflow-wrap: anywhere;
+      }
+      .folders p { margin: 0; padding: 12px 4px; font-size: 13px; color: #6b6b6b; }
+      [hidden] { display: none !important; }
       .drop {
         display: block; width: 100%; margin-top: 24px; padding: 40px 16px; border: 2px dashed #ccc;
         border-radius: 12px; background: #f5f5f5; text-align: center; cursor: pointer;
@@ -45,10 +64,19 @@
       {% else %}
       <h1>미디어에 파일 올리기</h1>
       <p class="hint">
-        저장 위치 <span class="location">{{ location }}</span><br />
         {{ account }} 계정으로 저장됩니다.
         {% if shared %}전 직원이 볼 수 있습니다.{% else %}본인만 볼 수 있습니다.{% endif %}
       </p>
+      <div class="folder">
+        <div class="folder-head">
+          <div class="folder-now">저장 위치 <span id="location" class="location" aria-live="polite">{{ location }}</span></div>
+          <button type="button" id="change" class="small" aria-expanded="false" aria-controls="folders">폴더 바꾸기</button>
+        </div>
+        <div id="folders" class="folders" hidden>
+          <ul id="folder-list"></ul>
+          <p id="folder-note" hidden></p>
+        </div>
+      </div>
       <button type="button" id="drop" class="drop">
         파일을 끌어다 놓거나 눌러서 고르세요
         <small>여러 파일 가능 · 파일마다 1GB까지</small>
@@ -63,19 +91,69 @@
         const picker = document.getElementById("picker");
         const list = document.getElementById("list");
         const done = document.getElementById("done");
+        const locationLabel = document.getElementById("location");
+        const change = document.getElementById("change");
+        const folders = document.getElementById("folders");
+        const folderList = document.getElementById("folder-list");
+        const folderNote = document.getElementById("folder-note");
         const queue = [];
+        // 지금 고른 폴더입니다. id가 없으면 링크에 정해진 폴더입니다.
+        let target = { id: null, location: locationLabel.textContent };
+        let opening = 0;
         let busy = false;
 
-        async function post(url, body) {
-          const response = await fetch(url, {
+        function post(url, body) {
+          return call(url, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(body),
           });
+        }
+
+        async function call(url, options) {
+          const response = await fetch(url, options);
           const data = await response.json().catch(() => ({}));
           if (response.ok) return data;
           throw new Error(typeof data.detail === "string" ? data.detail : "요청을 처리하지 못했습니다.");
         }
+
+        function folderButton(label, id) {
+          const item = document.createElement("li");
+          const button = document.createElement("button");
+          button.type = "button";
+          button.textContent = label;
+          button.addEventListener("click", () => openFolder(id));
+          item.append(button);
+          return item;
+        }
+
+        async function openFolder(id) {
+          const turn = ++opening;
+          folderNote.hidden = false;
+          folderNote.textContent = "폴더를 불러오는 중";
+          try {
+            const folder = await call(config.folderUrl + (id === null ? "" : `?folder_id=${id}`));
+            // 빠르게 여러 번 누르면 마지막에 누른 폴더만 남깁니다.
+            if (turn !== opening) return;
+            target = { id: folder.id, location: folder.location };
+            locationLabel.textContent = folder.location;
+            const items = folder.folders.map((child) => folderButton(`${child.name} ›`, child.id));
+            if (folder.parent_id !== null) items.unshift(folderButton("↑ 상위 폴더", folder.parent_id));
+            folderList.replaceChildren(...items);
+            folders.scrollTop = 0;
+            folderNote.hidden = folder.folders.length > 0;
+            folderNote.textContent = "하위 폴더가 없습니다. 이 폴더에 저장합니다.";
+          } catch (error) {
+            if (turn === opening) folderNote.textContent = error.message;
+          }
+        }
+
+        change.addEventListener("click", () => {
+          folders.hidden = !folders.hidden;
+          change.textContent = folders.hidden ? "폴더 바꾸기" : "선택 완료";
+          change.setAttribute("aria-expanded", String(!folders.hidden));
+          if (!folders.hidden) openFolder(target.id);
+        });
 
         function put(ticket, file, onProgress) {
           return new Promise((resolve, reject) => {
@@ -107,7 +185,7 @@
           return { row, name, state, bar };
         }
 
-        async function upload({ file, view }) {
+        async function upload({ file, folder, view }) {
           try {
             if (file.size < 1 || file.size > config.maxBytes) {
               throw new Error("파일 크기는 1바이트 이상 1GB 이하여야 합니다.");
@@ -117,6 +195,7 @@
               file_name: file.name,
               content_type: file.type,
               size: file.size,
+              folder_id: folder.id,
             });
             await put(ticket, file, (ratio) => {
               view.bar.value = ratio;
@@ -124,7 +203,7 @@
             const saved = await post(config.completeUrl, { ticket: ticket.ticket });
             view.row.className = "ok";
             view.name.textContent = saved.original_filename;
-            view.state.textContent = "저장했습니다";
+            view.state.textContent = `${folder.location}에 저장했습니다`;
           } catch (error) {
             view.row.className = "fail";
             view.state.textContent = error.message;
@@ -134,7 +213,7 @@
 
         async function add(files) {
           done.hidden = true;
-          for (const file of files) queue.push({ file, view: addRow(file) });
+          for (const file of files) queue.push({ file, folder: target, view: addRow(file) });
           if (busy) return;
           busy = true;
           while (queue.length) await upload(queue.shift());

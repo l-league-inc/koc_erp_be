@@ -22,6 +22,7 @@ def media_upload_page(request: HttpRequest, token: str) -> HttpResponse:
             "shared": link.folder.space.kind == "shared",
             "account": link.user.name or link.user.email,
             "config": {
+                "folderUrl": f"/api/v1/document-link/{token}/folder",
                 "ticketUrl": f"/api/v1/document-link/{token}/ticket",
                 "completeUrl": "/api/v1/document-link/complete",
                 "maxBytes": MAX_DOCUMENT_BYTES,

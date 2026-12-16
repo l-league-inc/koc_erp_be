@@ -27,8 +27,8 @@ description: KOC ERP 미디어(회사 문서함)에 사진·영상·음성·문�
 사진, PDF, Word, Excel처럼 대화에 첨부한 파일은 이 연결로 전달되지 않습니다. `document_upload_attachment`는 ChatGPT 전용입니다.
 
 1. `document_upload_link`를 `space_kind`(`shared`/`personal`) 또는 `folder_id`로 부릅니다.
-2. `url`을 `[파일 올리기](url)` 링크로 보여 주고, 저장 위치(`location`)와 30분 안에 올려야 한다는 점을 알려 줍니다.
-3. 올렸다고 하면 응답의 `folder_id`로 `document_files`를 불러 저장된 파일을 확인해 줍니다.
+2. `url`을 `[파일 올리기](url)` 링크로 보여 주고, 저장 위치(`location`)와 30분 안에 올려야 한다는 점을 알려 줍니다. 폴더는 열린 페이지의 **폴더 바꾸기**에서 고를 수 있습니다.
+3. 올렸다고 하면 응답의 `folder_id`로 `document_files`를 불러 저장된 파일을 확인해 줍니다. 없으면 페이지에서 폴더를 바꿨을 수 있으니 `document_search`로 파일 이름을 찾습니다.
 
 ## 받기
 1. `document_search`(사진·음성·영상은 `kind`)나 `document_files`로 찾습니다. 후보가 여럿이면 이름과 폴더를 보여 주고 고르게 합니다.

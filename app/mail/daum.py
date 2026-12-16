@@ -5,20 +5,33 @@ from __future__ import annotations
 import base64
 import email
 import imaplib
+import logging
 import mimetypes
 import re
 import smtplib
 import ssl
+import time
 from collections.abc import Iterator
 from email.header import decode_header, make_header
+from email.headerregistry import HeaderRegistry, UnstructuredHeader
+from email import policy
 from email.message import EmailMessage, Message
-from email.utils import parsedate_to_datetime
+from email.utils import formatdate, getaddresses, make_msgid, parsedate_to_datetime
 from typing import Any
 
 from ninja.errors import HttpError
 
 from mail.servers import MailServer
 
+logger = logging.getLogger("django")
+
+# 제공자마다 다른 보낸편지함 이름 대신 쓰는 공통 값입니다.
+SENT_FOLDER = "sent"
+# 서버가 \Sent 표시를 주지 않을 때 이 순서로 찾습니다.
+_SENT_NAMES = ("Sent Messages", "Sent", "Sent Items", "Sent Mail", "보낸메일함", "보낸편지함")
+_LIST_LINE = re.compile(rb'^\((?P<flags>[^)]*)\) (?:"(?:[^"\\]|\\.)*"|NIL) (?P<name>.+)$', re.DOTALL)
+_MESSAGE_ID = re.compile(r"<[^<>\s]+>")
+_REFERENCES_LIMIT = 20
 _SNIPPET_LIMIT = 200
 _BODY_LIMIT = 20000
 _TIMEOUT = 30
@@ -33,6 +46,19 @@ _CHARSET_ALIASES = {
     "x-windows-949": "cp949",
     "windows-949": "cp949",
 }
+
+
+class _MessageIdList(UnstructuredHeader):
+    """Message-ID 목록입니다. 기본 접기는 긴 id를 =?utf-8?q?…로 바꿔 대화 묶기를 깨므로 id 사이에서만 접습니다."""
+
+    def fold(self, *, policy) -> str:
+        return f"{self.name}: {f'{policy.linesep} '.join(str(self).split())}{policy.linesep}"
+
+
+_HEADERS = HeaderRegistry()
+for _name in ("in-reply-to", "references"):
+    _HEADERS.map_to_type(_name, _MessageIdList)
+_SEND_POLICY = policy.default.clone(header_factory=_HEADERS)
 
 
 def _ssl_context() -> ssl.SSLContext:
@@ -222,9 +248,48 @@ def _mailbox_name(folder: str) -> str:
     return f'"{escaped}"'
 
 
+def _sent_mailbox(client: imaplib.IMAP4_SSL) -> str | None:
+    """보낸편지함의 IMAP 인자입니다. 서버의 \\Sent 표시를 먼저 보고, 없으면 흔한 이름으로 찾습니다."""
+    status, lines = client.list()
+    if status != "OK":
+        return None
+    by_name: dict[str, str] = {}
+    for line in lines or []:
+        if isinstance(line, tuple):
+            # 이름이 리터럴({길이})로 오면 (머리, 이름) 두 조각입니다.
+            head, name = line[0], line[1]
+            match = _LIST_LINE.match(head)
+            quoted = b'"' + name.replace(b"\\", b"\\\\").replace(b'"', b'\\"') + b'"'
+        elif isinstance(line, (bytes, bytearray)):
+            match = _LIST_LINE.match(bytes(line))
+            raw = match["name"].strip() if match else b""
+            quoted = raw if raw.startswith(b'"') else b'"' + raw + b'"'
+        else:
+            continue
+        if match is None:
+            continue
+        mailbox = quoted.decode("ascii", errors="replace")
+        flags = match["flags"].lower().split()
+        if b"\\noselect" in flags:
+            continue
+        if b"\\sent" in flags:
+            return mailbox
+        by_name.setdefault(mailbox.lower(), mailbox)
+    for name in _SENT_NAMES:
+        found = by_name.get(_mailbox_name(name).lower())
+        if found is not None:
+            return found
+    return None
+
+
 def _open_folder(client: imaplib.IMAP4_SSL, folder: str) -> None:
     """폴더를 읽기 전용으로 엽니다. 서버가 이름을 거절하면 400, 연결이 끊기면 502입니다."""
-    mailbox = _mailbox_name(folder)
+    try:
+        mailbox = _sent_mailbox(client) if folder == SENT_FOLDER else _mailbox_name(folder)
+    except (imaplib.IMAP4.error, OSError) as exc:
+        raise HttpError(502, "메일 서버에 연결할 수 없습니다.") from exc
+    if mailbox is None:
+        raise HttpError(400, "보낸편지함을 찾을 수 없습니다.")
     try:
         status, _ = client.select(mailbox, readonly=True)
     except (imaplib.IMAP4.abort, OSError) as exc:
@@ -320,7 +385,7 @@ def _summaries(client: imaplib.IMAP4_SSL, uids: list[bytes], folder: str) -> lis
         status, fetched = client.uid(
             "fetch",
             uid,
-            "(FLAGS BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)] BODY.PEEK[TEXT]<0.400>)",
+            "(FLAGS BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE)] BODY.PEEK[TEXT]<0.400>)",
         )
         if status != "OK" or not fetched or fetched[0] is None:
             continue
@@ -358,6 +423,7 @@ def _summaries(client: imaplib.IMAP4_SSL, uids: list[bytes], folder: str) -> lis
                 "folder": folder,
                 "subject": _decode_header_value(msg.get("Subject")),
                 "sender": _decode_header_value(msg.get("From")),
+                "to": _decode_header_value(msg.get("To")),
                 "date": _parse_date(msg.get("Date")),
                 "flags": flags,
                 "snippet": snippet,
@@ -549,6 +615,122 @@ def get_attachments(
     return files
 
 
+def _header_text(msg: Message, name: str) -> str:
+    return str(msg.get(name) or "").replace("\r", "").replace("\n", " ")
+
+
+def get_reply_source(
+    username: str,
+    password: str,
+    uid: str,
+    server: MailServer,
+    *,
+    folder: str = "INBOX",
+) -> dict[str, Any]:
+    """답장에 필요한 원본의 머리글과 정리 본문입니다. 주소는 (이름, 주소) 목록입니다."""
+    _flags, raw = _fetch_raw(username, password, uid, server, folder)
+    msg = email.message_from_bytes(raw)
+
+    def addresses(name: str) -> list[tuple[str, str]]:
+        values = [_header_text(msg, name)]
+        return [
+            (_fix_raw_header(_decode_header_value(label)), address)
+            for label, address in getaddresses(values)
+            if "@" in address
+        ]
+
+    return {
+        "subject": _fix_raw_header(_decode_header_value(_header_text(msg, "Subject"))),
+        "from": addresses("From"),
+        "reply_to": addresses("Reply-To"),
+        "to": addresses("To"),
+        "cc": addresses("Cc"),
+        "date": _parse_date(msg.get("Date")),
+        "body": _message_body(msg),
+    }
+
+
+def get_thread_headers(
+    username: str,
+    password: str,
+    uid: str,
+    server: MailServer,
+    *,
+    folder: str = "INBOX",
+) -> dict[str, str]:
+    """답장에 넣을 In-Reply-To와 References입니다. 원본에 Message-ID가 없으면 빈 값입니다."""
+    if not uid or not str(uid).isdigit():
+        raise HttpError(400, "메일 uid가 올바르지 않습니다.")
+    client = _imap_login(username, password, server)
+    try:
+        _open_folder(client, folder)
+        status, fetched = client.uid(
+            "fetch", str(uid), "(BODY.PEEK[HEADER.FIELDS (MESSAGE-ID REFERENCES IN-REPLY-TO)])"
+        )
+        raw = next(
+            (bytes(part[1]) for part in fetched or [] if isinstance(part, tuple) and len(part) >= 2),
+            None,
+        )
+        if status != "OK" or raw is None:
+            raise HttpError(404, "답장할 원본 메일을 찾을 수 없습니다.")
+    finally:
+        try:
+            client.logout()
+        except Exception:
+            pass
+    msg = email.message_from_bytes(raw)
+    original = _MESSAGE_ID.findall(_header_text(msg, "Message-ID"))
+    if not original:
+        return {}
+    # RFC 5322 3.6.4: References가 없으면 하나뿐인 In-Reply-To를 앞에 둡니다.
+    chain = _MESSAGE_ID.findall(_header_text(msg, "References"))
+    if not chain:
+        parents = _MESSAGE_ID.findall(_header_text(msg, "In-Reply-To"))
+        chain = parents if len(parents) == 1 else []
+    chain = [item for item in dict.fromkeys(chain) if item != original[0]]
+    if len(chain) >= _REFERENCES_LIMIT:
+        # 대화의 첫 메일과 가까운 메일만 남깁니다.
+        chain = [chain[0], *chain[-(_REFERENCES_LIMIT - 2) :]]
+    return {"In-Reply-To": original[0], "References": " ".join([*chain, original[0]])}
+
+
+def _save_to_sent(
+    username: str, password: str, server: MailServer, message: EmailMessage, bcc: list[str]
+) -> bool:
+    """보낸 메일을 보낸편지함에 넣습니다. 이미 나간 메일이라 실패해도 오류를 내지 않습니다."""
+    client: imaplib.IMAP4_SSL | None = None
+    try:
+        client = _imap_login(username, password, server)
+        mailbox = _sent_mailbox(client)
+        if mailbox is None:
+            logger.warning("mail sent folder not found provider=%s", server.provider)
+            return False
+        # 메일 서버가 SMTP 발송분을 스스로 저장했으면 두 번 넣지 않습니다.
+        status, _ = client.select(mailbox, readonly=True)
+        if status == "OK":
+            status, found = client.uid("search", None, "HEADER", "Message-ID", f'"{message["Message-ID"]}"')
+            if status == "OK" and _uid_tokens(found):
+                return True
+        if bcc:
+            message["Bcc"] = ", ".join(bcc)
+        status, _ = client.append(
+            mailbox,
+            "(\\Seen)",
+            imaplib.Time2Internaldate(time.time()),
+            message.as_bytes(policy=_SEND_POLICY.clone(linesep="\r\n")),
+        )
+        return status == "OK"
+    except Exception:
+        logger.warning("mail sent copy failed provider=%s", server.provider, exc_info=True)
+        return False
+    finally:
+        if client is not None:
+            try:
+                client.logout()
+            except Exception:
+                pass
+
+
 def send_message(
     username: str,
     password: str,
@@ -560,6 +742,7 @@ def send_message(
     cc: list[str] | None = None,
     bcc: list[str] | None = None,
     attachments: list[tuple[str, bytes, str]] | None = None,
+    thread_headers: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     recipients = [item.strip() for item in (to or []) if item and item.strip()]
     if not recipients:
@@ -571,12 +754,17 @@ def send_message(
         raise HttpError(400, "제목이 필요합니다.")
     body_text = body or ""
     from_addr = username if "@" in username else f"{username}@{server.default_domain}"
-    message = EmailMessage()
+    message = EmailMessage(policy=_SEND_POLICY)
     message["From"] = from_addr
     message["To"] = ", ".join(recipients)
     if cc_list:
         message["Cc"] = ", ".join(cc_list)
     message["Subject"] = subject_text
+    # 보낸편지함 사본과 상대가 받는 메일이 같은 메일로 묶이도록 여기서 정합니다.
+    message["Date"] = formatdate(localtime=True)
+    message["Message-ID"] = make_msgid(domain=from_addr.rpartition("@")[2])
+    for name, value in (thread_headers or {}).items():
+        message[name] = value
     message.set_content(body_text)
     for filename, content, mime in attachments or []:
         maintype, subtype = mime.split("/", 1)
@@ -596,6 +784,7 @@ def send_message(
             client.quit()
         except Exception:
             pass
+    saved = _save_to_sent(username, password, server, message, bcc_list)
     return {
         "sender": from_addr,
         "to": recipients,
@@ -606,4 +795,5 @@ def send_message(
             {"filename": filename, "content_type": mime, "size": len(content)}
             for filename, content, mime in attachments or []
         ],
+        "saved_to_sent": saved,
     }

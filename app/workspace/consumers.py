@@ -17,6 +17,7 @@ from workspace.collab import (
     touch_presence,
 )
 from workspace.models import WorkspaceMember
+from workspace.page_access import collab_user_group
 
 
 class WorkspaceConsumer(AsyncWebsocketConsumer):
@@ -75,6 +76,7 @@ class CollabConsumer(AsyncWebsocketConsumer):
             return
         self.group_name = f"collab_{self.target}_{self.target_id}"
         await self.channel_layer.group_add(self.group_name, self.channel_name)
+        await self.channel_layer.group_add(collab_user_group(self.user.id), self.channel_name)
         await self.accept()
         people = await self._join_presence()
         opening = await self._opening()
@@ -88,6 +90,7 @@ class CollabConsumer(AsyncWebsocketConsumer):
         people = await self._leave_presence()
         await self._broadcast(presence_payload(people))
         await self.channel_layer.group_discard(self.group_name, self.channel_name)
+        await self.channel_layer.group_discard(collab_user_group(self.user.id), self.channel_name)
 
     async def receive(self, text_data=None, bytes_data=None):
         if not text_data:
@@ -132,6 +135,11 @@ class CollabConsumer(AsyncWebsocketConsumer):
             )
             return
         await self._send({"type": "error", "detail": "지원하지 않는 메시지입니다."})
+
+    async def page_access_changed(self, event):
+        """열어 둔 문서가 숨겨졌으면 연결을 닫아 이후 편집 내용을 보내지 않습니다."""
+        if not await self._can_join():
+            await self.close()
 
     async def collab_message(self, event):
         if event.get("sender") and event["sender"] == self.channel_name:

@@ -11,6 +11,7 @@ from workspace.models import RecordActivity
 from approval.reasons import OVERTIME_REJECT_REASON_SLUG, decision_values
 from attendance.guard import ensure_overtime_properties
 from workspace.models import WorkspaceMember
+from workspace.page_access import unrestricted
 from workspace.utils import (
     accessible_databases,
     create_record,
@@ -24,6 +25,7 @@ from workspace.utils import (
 _REQUIRED_SLUGS = frozenset({"employee", "work_date", "check_in", "check_out"})
 
 
+@unrestricted()
 def today_status(user, workspace_id: int) -> dict[str, Any]:
     _attendance(user, workspace_id)
     employee = _employee(user, workspace_id)
@@ -32,6 +34,7 @@ def today_status(user, workspace_id: int) -> dict[str, Any]:
     return _status(employee, row, moment.date().isoformat())
 
 
+@unrestricted()
 def clock_in(user, workspace_id: int, source: str = RecordActivity.Source.USER) -> dict[str, Any]:
     database, slugs = _attendance(user, workspace_id)
     employee = _employee(user, workspace_id)
@@ -68,6 +71,7 @@ def clock_in(user, workspace_id: int, source: str = RecordActivity.Source.USER) 
     return _status(employee, saved, today)
 
 
+@unrestricted()
 def clock_out(user, workspace_id: int, source: str = RecordActivity.Source.USER) -> dict[str, Any]:
     _database, _slugs = _attendance(user, workspace_id)
     employee = _employee(user, workspace_id)
@@ -91,6 +95,7 @@ def clock_out(user, workspace_id: int, source: str = RecordActivity.Source.USER)
     return _status(employee, saved, today)
 
 
+@unrestricted()
 def request_overtime(
     user,
     workspace_id: int,
@@ -119,6 +124,7 @@ def request_overtime(
     return _status(employee, saved, today)
 
 
+@unrestricted()
 def decide_overtime(
     user,
     workspace_id: int,

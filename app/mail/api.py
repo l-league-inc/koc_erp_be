@@ -11,12 +11,15 @@ from pydantic import ValidationError as PydanticValidationError
 from api.security import jwt_auth
 from mail import service
 from mail.attachments import read_uploads
+from mail.reply import draft_reply
 from mail.schema import (
     MailAccountResponseSchema,
     MailAccountUpsertSchema,
     MailNotifySchema,
     MailMessageDetailSchema,
     MailMessageListItemSchema,
+    MailReplyDraftRequestSchema,
+    MailReplyDraftSchema,
     MailSendResponseSchema,
     MailSendSchema,
 )
@@ -81,7 +84,9 @@ async def delete_account_api(request):
 @router.get(
     "/messages",
     summary="[C] 메일 목록 조회",
-    description="IMAP으로 메일 목록을 조회합니다.",
+    description=(
+        "IMAP으로 메일 목록을 조회합니다. folder는 INBOX가 기본이고, 보낸편지함은 제공자와 상관없이 sent입니다."
+    ),
     response=list[MailMessageListItemSchema],
     auth=jwt_auth,
 )
@@ -125,6 +130,28 @@ async def get_message_api(request, uid: str, folder: str = "INBOX"):
     return message
 
 
+@router.post(
+    "/messages/{uid}/reply-draft",
+    summary="[C] AI 답장 초안",
+    description=(
+        "원본 메일로 답장의 받는 사람, Re: 제목, 본문을 만듭니다. 저장하거나 발송하지 않습니다. "
+        "받는 사람과 제목은 원본 머리글에서 정하고 본문만 언어 모델이 씁니다. "
+        "고친 뒤 in_reply_to와 함께 /send로 보냅니다."
+    ),
+    response=MailReplyDraftSchema,
+    auth=jwt_auth,
+)
+async def reply_draft_api(request, uid: str, payload: MailReplyDraftRequestSchema):
+    return await sync_to_async(draft_reply)(
+        request.auth,
+        uid,
+        folder=payload.folder,
+        instruction=payload.instruction,
+        reply_all=payload.reply_all,
+        model=payload.model,
+    )
+
+
 @router.get(
     "/messages/{uid}/attachments/{part_id}",
     summary="[C] 메일 첨부 내려받기",
@@ -151,7 +178,9 @@ async def get_attachment_api(request, uid: str, part_id: str, folder: str = "INB
     description=(
         "SMTP로 메일을 발송합니다. attachments로 받은 메일의 첨부(source=mail, uid, folder, part_id)나 "
         "회사 문서함 파일(source=document, workspace_id, file_id)을 붙입니다. "
-        "최대 20개, 합계 25MB입니다. 첨부를 하나라도 가져오지 못하면 보내지 않습니다."
+        "최대 20개, 합계 25MB입니다. 첨부를 하나라도 가져오지 못하면 보내지 않습니다. "
+        "답장이면 in_reply_to에 원본 메일의 uid와 folder를 넣습니다. "
+        "보낸 메일은 보낸편지함에 저장하고 결과를 saved_to_sent로 알립니다."
     ),
     response=MailSendResponseSchema,
     auth=jwt_auth,
@@ -195,4 +224,5 @@ def _send(user, payload: MailSendSchema, uploads: list[UploadedFile]) -> dict[st
         bcc=payload.bcc,
         attachments=read_uploads(uploads),
         attachment_refs=[item.model_dump() for item in payload.attachments],
+        in_reply_to=payload.in_reply_to.model_dump() if payload.in_reply_to else None,
     )

@@ -13,6 +13,7 @@ from workspace.inbound import (
     CommentCreateSchema,
     DatabaseCreateSchema,
     DatabaseUpdateSchema,
+    PageAccessSaveSchema,
     PageCreateSchema,
     PageMoveSchema,
     PageUpdateSchema,
@@ -48,6 +49,7 @@ from workspace.outbound import (
     RevisionResponseSchema,
     TemplateResponseSchema,
     FavoriteResponseSchema,
+    PageAccessResponseSchema,
     PageDetailResponseSchema,
     PageResponseSchema,
     SearchResponseSchema,
@@ -70,6 +72,7 @@ from workspace.members import (
     remove_member,
     update_member_role,
 )
+from workspace.page_access import list_page_access, my_page_access, save_page_access
 from workspace.files import create_block_file_download, create_block_file_upload
 from workspace.revisions import (
     get_page_revision,
@@ -1020,6 +1023,45 @@ async def list_member_api(request, workspace_id: int):
 )
 async def list_member_manage_api(request, workspace_id: int):
     return await sync_to_async(list_member_details)(request.auth, workspace_id)
+
+
+@router.get(
+    "/{workspace_id}/page-access",
+    summary="[A] 직원별 숨긴 페이지 조회",
+    description="owner/admin이 멤버마다 숨긴 페이지 키를 조회합니다. 소유자와 관리자는 full_access가 true입니다.",
+    response=list[PageAccessResponseSchema],
+    auth=jwt_auth,
+)
+async def list_page_access_api(request, workspace_id: int):
+    return await sync_to_async(list_page_access)(request.auth, workspace_id)
+
+
+@router.put(
+    "/{workspace_id}/page-access",
+    summary="[A] 직원별 숨긴 페이지 저장",
+    description=(
+        "owner/admin이 보낸 멤버의 숨긴 페이지 목록을 통째로 바꿉니다. 보내지 않은 멤버는 그대로입니다. "
+        "키는 section:{대분류 키} 또는 database:{id}입니다. 하나라도 잘못되면 아무것도 저장하지 않습니다. "
+        "응답은 조회와 같은 전체 멤버 목록입니다."
+    ),
+    response=list[PageAccessResponseSchema],
+    auth=jwt_auth,
+)
+async def save_page_access_api(request, workspace_id: int, payload: PageAccessSaveSchema):
+    return await sync_to_async(save_page_access)(
+        request.auth, workspace_id, [item.model_dump() for item in payload.members]
+    )
+
+
+@router.get(
+    "/{workspace_id}/page-access/me",
+    summary="[C] 내 숨긴 페이지 조회",
+    description="로그인한 사용자에게 숨긴 페이지 키입니다. 사이드바 대분류 메뉴를 가릴 때 씁니다.",
+    response=PageAccessResponseSchema,
+    auth=jwt_auth,
+)
+async def my_page_access_api(request, workspace_id: int):
+    return await sync_to_async(my_page_access)(request.auth, workspace_id)
 
 
 @router.post(

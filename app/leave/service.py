@@ -26,6 +26,7 @@ from leave.balance import (
 from leave.guard import ensure_leave_properties
 from leave.models import LeaveGrant, LeavePolicy
 from workspace.models import Record, RecordActivity, WorkspaceMember
+from workspace.page_access import unrestricted
 from workspace.utils import (
     accessible_databases,
     create_record,
@@ -38,6 +39,7 @@ _MANAGER_ROLES = {WorkspaceMember.Role.OWNER, WorkspaceMember.Role.ADMIN}
 _REQUIRED_SLUGS = frozenset({"employee", "start_date", "end_date"})
 
 
+@unrestricted()
 def my_balance(user, workspace_id: int, employee_id: int | None, as_of: date | None) -> dict[str, Any]:
     get_membership(user, workspace_id)
     if employee_id is None:
@@ -49,6 +51,7 @@ def my_balance(user, workspace_id: int, employee_id: int | None, as_of: date | N
     return employee_balance(workspace_id, employee, as_of or _today()).as_dict()
 
 
+@unrestricted()
 def all_balances(user, workspace_id: int, as_of: date | None) -> list[dict[str, Any]]:
     _require_manager(user, workspace_id, "전체 연차는 관리자만 볼 수 있습니다.")
     employees = employees_database(workspace_id)
@@ -64,6 +67,7 @@ def all_balances(user, workspace_id: int, as_of: date | None) -> list[dict[str, 
     ]
 
 
+@unrestricted()
 def request_leave(
     user,
     workspace_id: int,
@@ -109,6 +113,7 @@ def request_leave(
     return _result(workspace_id, saved)
 
 
+@unrestricted()
 def preview_leave(
     user,
     workspace_id: int,
@@ -161,6 +166,7 @@ def _known_option(prop, raw: str) -> str:
     return name
 
 
+@unrestricted()
 def decide_leave(
     user,
     workspace_id: int,
@@ -245,6 +251,7 @@ def grant_leave(
     return grant
 
 
+@unrestricted()
 def list_grants(user, workspace_id: int, employee_id: int | None) -> list[LeaveGrant]:
     get_membership(user, workspace_id)
     manager = _is_manager(user, workspace_id)

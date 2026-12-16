@@ -11,6 +11,11 @@ class MailAccountUpsertSchema(Schema):
     provider: str = "daum"
 
 
+class MailAttachmentLimitsSchema(Schema):
+    max_count: int
+    max_total_bytes: int
+
+
 class MailAccountResponseSchema(Schema):
     configured: bool
     provider: str
@@ -20,6 +25,7 @@ class MailAccountResponseSchema(Schema):
     last_verified_at: Optional[datetime] = None
     last_error: str = ""
     notify_importances: list[str]
+    attachment_limits: MailAttachmentLimitsSchema
 
 
 class MailNotifySchema(Schema):
@@ -31,6 +37,7 @@ class MailMessageListItemSchema(Schema):
     folder: str
     subject: str
     sender: str
+    to: str = ""
     date: Optional[str] = None
     flags: list[str]
     snippet: str
@@ -75,6 +82,26 @@ class MailAttachmentRefSchema(Schema):
     file_id: Optional[int] = Field(None, description="source가 document일 때 문서 파일 id")
 
 
+class MailReplyTargetSchema(Schema):
+    uid: str = Field(description="답장할 원본 메일의 uid")
+    folder: str = Field("INBOX", description="원본 메일이 있는 폴더. 보낸편지함은 sent")
+
+
+class MailReplyDraftRequestSchema(Schema):
+    folder: str = Field("INBOX", description="원본 메일이 있는 폴더. 보낸편지함은 sent")
+    instruction: str = Field("", max_length=2000, description="답장에 담을 내용. 비우면 원본만 보고 씁니다.")
+    reply_all: bool = Field(False, description="true면 원본의 받는 사람과 참조도 cc에 넣습니다.")
+    model: str = Field("", description="언어 모델 id. 비우면 사용자가 고른 모델")
+
+
+class MailReplyDraftSchema(Schema):
+    to: list[str]
+    cc: list[str]
+    subject: str
+    body: str
+    in_reply_to: MailReplyTargetSchema
+
+
 class MailSentAttachmentSchema(Schema):
     filename: str
     content_type: str
@@ -91,6 +118,9 @@ class MailSendSchema(Schema):
         default_factory=list,
         description="받은 메일의 첨부나 문서함 파일. 최대 20개, 합계 25MB",
     )
+    in_reply_to: Optional[MailReplyTargetSchema] = Field(
+        None, description="답장이면 원본 메일. In-Reply-To와 References 머리글을 넣습니다."
+    )
 
 
 class MailSendResponseSchema(Schema):
@@ -100,3 +130,4 @@ class MailSendResponseSchema(Schema):
     bcc: list[str]
     subject: str
     attachments: list[MailSentAttachmentSchema] = []
+    saved_to_sent: bool = Field(False, description="보낸편지함에 사본이 있으면 true")

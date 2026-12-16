@@ -6,6 +6,7 @@ from ninja.errors import HttpError
 
 from workspace.events import publish_workspace_event
 from workspace.models import Block, Database, Page, PageFavorite
+from workspace.page_access import Hidden, hidden_for, require_visible_page
 
 TRASH_PAGE_KINDS = {
     Page.Kind.FOLDER,
@@ -142,6 +143,7 @@ def get_page(user, page_id: int) -> Page:
         raise HttpError(404, "페이지를 찾을 수 없습니다.")
     if not _membership_exists(user, page.workspace_id):
         raise HttpError(403, "워크스페이스에 접근할 수 없습니다.")
+    require_visible_page(user, page)
     return page
 
 
@@ -149,7 +151,11 @@ def list_pages(user, workspace_id: int) -> list[dict[str, Any]]:
     from workspace.utils import get_membership
 
     get_membership(user, workspace_id)
-    rows = Page.objects.filter(workspace_id=workspace_id).order_by("position", "id")
+    rows = (
+        Page.objects.filter(workspace_id=workspace_id)
+        .exclude(id__in=hidden_for(user, workspace_id).page_ids)
+        .order_by("position", "id")
+    )
     return [serialize_page(row) for row in rows]
 
 
@@ -338,6 +344,7 @@ def restore_page(user, page_id: int) -> dict[str, Any]:
         raise HttpError(404, "휴지통에서 페이지를 찾을 수 없습니다.")
     if not _membership_exists(user, page.workspace_id):
         raise HttpError(403, "워크스페이스에 접근할 수 없습니다.")
+    require_visible_page(user, page)
     from workspace.access import require_content_write
 
     require_content_write(user, page=page)
@@ -346,7 +353,7 @@ def restore_page(user, page_id: int) -> dict[str, Any]:
     return serialize_page(page, include_blocks=True)
 
 
-def trash_pages(workspace_id: int) -> list[dict[str, Any]]:
+def trash_pages(workspace_id: int, hidden: Hidden = Hidden()) -> list[dict[str, Any]]:
     rows = (
         Page.all_objects.filter(
             workspace_id=workspace_id,
@@ -361,6 +368,8 @@ def trash_pages(workspace_id: int) -> list[dict[str, Any]]:
         if row.kind == Page.Kind.LINKED_VIEW and (
             row.database_id is None or row.database.deleted_at is not None
         ):
+            continue
+        if row.database_id in hidden.database_ids or row.parent_id in hidden.page_ids:
             continue
         items.append(
             {
@@ -491,6 +500,7 @@ def list_favorites(user, workspace_id: int) -> list[dict[str, Any]]:
     get_membership(user, workspace_id)
     rows = (
         PageFavorite.objects.filter(user=user, page__workspace_id=workspace_id)
+        .exclude(page_id__in=hidden_for(user, workspace_id).page_ids)
         .select_related("page")
         .order_by("position", "id")
     )

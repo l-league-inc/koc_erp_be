@@ -30,6 +30,7 @@ from attendance.guard import _self_employee_id
 from leave.balance import LEAVE_SLUG, REJECTED, WAITING
 from leave.guard import _safe_ids
 from workspace.models import Database, PropertyValue, Record, RecordActivity, WorkspaceMember
+from workspace.page_access import unrestricted
 from workspace.utils import create_record, export_values, get_membership, update_record
 
 PENDING_LIMIT = 100
@@ -92,6 +93,7 @@ def is_manager(user, workspace_id: int) -> bool:
     return get_membership(user, workspace_id).role in MANAGER_ROLES
 
 
+@unrestricted()
 def pending(user, workspace_id: int) -> dict[str, Any]:
     manager = is_manager(user, workspace_id)
     self_id = None if manager else _self_id_or_none(user, workspace_id)
@@ -104,6 +106,7 @@ def pending(user, workspace_id: int) -> dict[str, Any]:
     return {"is_manager": manager, "count": len(items), "items": items}
 
 
+@unrestricted()
 def decide(
     user,
     workspace_id: int,
@@ -233,6 +236,7 @@ def _item(kind: Kind, database: Database, record: Record) -> dict[str, Any]:
 # ── 신청 ─────────────────────────────────────────────────────────────
 
 
+@unrestricted()
 def request_trip(
     user,
     workspace_id: int,
@@ -273,6 +277,7 @@ def request_trip(
     return _create_request(user, database, kind, title, values, source)
 
 
+@unrestricted()
 def request_expense(
     user,
     workspace_id: int,
@@ -302,6 +307,7 @@ def request_expense(
     return _create_request(user, database, kind, name, values, source)
 
 
+@unrestricted()
 def request_purchase(
     user,
     workspace_id: int,

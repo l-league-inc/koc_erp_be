@@ -77,6 +77,11 @@ class WorkspaceMember(CommonModel):
         default=Role.MEMBER,
         help_text="역할",
     )
+    hidden_pages = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="숨긴 페이지 키 목록. section:{키} 또는 database:{id}",
+    )
 
     class Meta:
         constraints = [

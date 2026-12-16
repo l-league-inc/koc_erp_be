@@ -41,6 +41,7 @@ applyTo: "**"
 | [koc_pages_frontend.md](../docs/koc_pages_frontend.md) | 기본 페이지 묶음, CSV 데이터베이스 속성, 통합관리대장 |
 | [workspace_page_frontend.md](../docs/workspace_page_frontend.md) | 페이지 아이콘, 서식 블록, 댓글, 활동, 보기, 템플릿, 휴지통 |
 | [workspace_members_frontend.md](../docs/workspace_members_frontend.md) | 관리자 유저 등록, 워크스페이스 멤버 등록·역할·제외, 내보내기와 퇴사 처리 구분 |
+| [workspace_page_access_frontend.md](../docs/workspace_page_access_frontend.md) | 직원별 숨긴 페이지 저장·조회, 서버가 막는 범위, 사이드바 적용 |
 | [workspace_realtime_frontend.md](../docs/workspace_realtime_frontend.md) | 워크스페이스 WebSocket 변경 알림 |
 | [workspace_collab_frontend.md](../docs/workspace_collab_frontend.md) | 문서방 블록 동기화와 커서 |
 | [workspace_block_sync_frontend.md](../docs/workspace_block_sync_frontend.md) | 문서·레코드 본문 통째 저장, `base_seq` 충돌, 개정 간격 |
@@ -49,7 +50,7 @@ applyTo: "**"
 | [document_frontend.md](../docs/document_frontend.md) | 회사 문서함, 공유·개인 폴더, 색인, 다운로드·메일 이력 |
 | [koc_drive_frontend.md](../docs/koc_drive_frontend.md) | Windows 탐색기 동기화, 플레이스홀더, 충돌 |
 | [voice_frontend.md](../docs/voice_frontend.md) | 음성 등록, 비공개 S3 presigned 업로드·재생 |
-| [mail_frontend.md](../docs/mail_frontend.md) | Daum·Naver 메일 계정, IMAP 조회, SMTP 발송, 발송 첨부(받은 메일·문서함·PC 파일), 에이전트·MCP |
+| [mail_frontend.md](../docs/mail_frontend.md) | Daum·Naver 메일 계정, IMAP 조회, 보낸 메일함, SMTP 발송, 발송 첨부(받은 메일·문서함·PC 파일), AI 답장 초안·대화 묶기, 에이전트·MCP |
 | [estimate_frontend.md](../docs/estimate_frontend.md) | 견적서 초안, 미리보기, PDF, 선택 메일 |
 | [repair_frontend.md](../docs/repair_frontend.md) | 수리내역서 미리보기·발급·취소, 교체 부품 재고 차감, 재고 부족 확인, A/S 대장 갱신 |
 | [attendance_frontend.md](../docs/attendance_frontend.md) | 출근·퇴근 버튼, 오늘 상태, 야근 신청·관리자 승인 |

@@ -31,6 +31,7 @@ from workspace.models import (
     RelationLink,
     WorkspaceMember,
 )
+from workspace.page_access import hidden_for
 from workspace.utils import get_membership, serialize_activity
 
 MANAGER_ROLES = {WorkspaceMember.Role.OWNER, WorkspaceMember.Role.ADMIN}
@@ -291,6 +292,7 @@ def _unassigned_after_service(workspace_id: int) -> int:
 
 def activity(user, workspace_id: int, limit: int = ACTIVITY_DEFAULT) -> list[dict[str, Any]]:
     viewer(user, workspace_id)
+    hidden = hidden_for(user, workspace_id)
     size = max(1, min(int(limit or ACTIVITY_DEFAULT), ACTIVITY_MAX))
     rows = (
         RecordActivity.objects.filter(
@@ -298,6 +300,7 @@ def activity(user, workspace_id: int, limit: int = ACTIVITY_DEFAULT) -> list[dic
             record__deleted_at__isnull=True,
             record__database__deleted_at__isnull=True,
         )
+        .exclude(record__database_id__in=hidden.database_ids)
         .select_related("actor", "record", "record__database")
         .order_by("-id")[:size]
     )

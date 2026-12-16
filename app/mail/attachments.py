@@ -61,6 +61,11 @@ def clean_mime(value: str | None, filename: str) -> str:
     return cleaned
 
 
+def limits() -> dict[str, int]:
+    """화면 안내에 쓰는 첨부 한도입니다."""
+    return {"max_count": MAX_ATTACHMENTS, "max_total_bytes": MAX_TOTAL_BYTES}
+
+
 def assert_limits(count: int, total: int) -> None:
     if count > MAX_ATTACHMENTS:
         raise HttpError(400, f"첨부는 {MAX_ATTACHMENTS}개까지 보낼 수 있습니다.")

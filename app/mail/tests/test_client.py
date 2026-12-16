@@ -61,7 +61,10 @@ class SmtpLoginTests(SimpleTestCase):
 
     def test_sender_domain_follows_provider(self):
         client = MagicMock()
-        with patch("mail.daum._smtp_login", return_value=client):
+        with (
+            patch("mail.daum._smtp_login", return_value=client),
+            patch("mail.daum._imap_login", side_effect=HttpError(502, "닫힘")),
+        ):
             daum_sent = send_message(
                 "daumid",
                 "secret",

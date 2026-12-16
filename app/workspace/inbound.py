@@ -29,6 +29,17 @@ class WorkspaceMemberUpdateSchema(Schema):
     role: str = Field(description="owner, admin, member")
 
 
+class PageAccessChangeSchema(Schema):
+    user_id: int = Field(description="멤버의 유저 id")
+    hidden: list[str] = Field(
+        description="숨길 페이지 키 전체. section:{키} 또는 database:{id}. 빈 목록이면 모두 보입니다."
+    )
+
+
+class PageAccessSaveSchema(Schema):
+    members: list[PageAccessChangeSchema] = Field(description="바꿀 멤버만 넣습니다.")
+
+
 class DatabaseCreateSchema(Schema):
     """데이터베이스를 만듭니다. section이 같으면 한 사이드바 페이지입니다."""
 

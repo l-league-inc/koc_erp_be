@@ -62,6 +62,7 @@ audience: frontend
 | `view` | `created`, `updated`, `deleted` | 그 데이터베이스 상세의 `views`. 열린 보기가 지워졌으면 다른 보기로 옮깁니다 |
 | `page` | `created`, `updated`, `deleted`, `restored` | `GET /{workspace_id}/page`. 열린 문서면 `GET /page/{id}` |
 | `template` | `created`, `updated`, `deleted` | `GET /database/{id}/template`. 이벤트 `id`는 템플릿 id입니다 |
+| `page_access` | `updated` | `id`는 유저 id입니다. 내 id이면 `GET /{workspace_id}/page-access/me`, 데이터베이스 목록, 페이지 목록 |
 
 `block`과 `comment`, `property`, `view`, `template`의 `id`는 부모 레코드나 데이터베이스 id가 아닙니다. 부모가 필요하면 이미 열어 둔 화면의 id로 다시 조회합니다. 그 화면이 아니면 이벤트를 버려도 됩니다.
 

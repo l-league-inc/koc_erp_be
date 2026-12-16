@@ -27,6 +27,14 @@ from workspace.models import (
     Workspace,
     WorkspaceMember,
 )
+from workspace.page_access import (
+    HIDDEN_MESSAGE,
+    hidden_database_ids,
+    hidden_for,
+    is_hidden_slug,
+    require_visible_database,
+    require_visible_page,
+)
 
 SLUG_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,49}$")
 STOCK_DATABASE_SLUGS = frozenset({"inventory", "purchase"})
@@ -118,6 +126,7 @@ def get_database(user, database_id: int) -> Database:
         raise HttpError(404, "데이터베이스를 찾을 수 없습니다.")
     if not _membership_exists(user, database.workspace_id):
         raise HttpError(403, "워크스페이스에 접근할 수 없습니다.")
+    require_visible_database(user, database)
     return database
 
 
@@ -131,6 +140,7 @@ def get_record(user, record_id: int) -> Record:
         raise HttpError(404, "레코드를 찾을 수 없습니다.")
     if not _membership_exists(user, record.database.workspace_id):
         raise HttpError(403, "워크스페이스에 접근할 수 없습니다.")
+    require_visible_database(user, record.database)
     return record
 
 
@@ -144,6 +154,7 @@ def get_property(user, property_id: int) -> Property:
         raise HttpError(404, "속성을 찾을 수 없습니다.")
     if not _membership_exists(user, prop.database.workspace_id):
         raise HttpError(403, "워크스페이스에 접근할 수 없습니다.")
+    require_visible_database(user, prop.database)
     return prop
 
 
@@ -157,6 +168,7 @@ def get_view(user, view_id: int) -> View:
         raise HttpError(404, "보기를 찾을 수 없습니다.")
     if not _membership_exists(user, view.database.workspace_id):
         raise HttpError(403, "워크스페이스에 접근할 수 없습니다.")
+    require_visible_database(user, view.database)
     return view
 
 
@@ -179,12 +191,19 @@ def get_block(user, block_id: int) -> Block:
     )
     if not _membership_exists(user, workspace_id):
         raise HttpError(403, "워크스페이스에 접근할 수 없습니다.")
+    if block.record_id:
+        require_visible_database(user, block.record.database)
+    else:
+        require_visible_page(user, block.page)
     return block
 
 
 def accessible_databases(user) -> QuerySet[Database]:
+    """사용자가 속한 워크스페이스의 데이터베이스입니다. 이 사용자에게 숨긴 것은 뺍니다."""
     workspace_ids = WorkspaceMember.objects.filter(user=user).values("workspace_id")
-    return Database.objects.filter(workspace_id__in=workspace_ids)
+    databases = Database.objects.filter(workspace_id__in=workspace_ids)
+    hidden = hidden_database_ids(user)
+    return databases.exclude(id__in=hidden) if hidden else databases
 
 
 def ai_visible_databases(user) -> QuerySet[Database]:
@@ -2477,6 +2496,8 @@ def query_records(user, data: dict[str, Any], *, hide_ai: bool = False) -> dict[
     if data.get("database_slug"):
         databases = databases.filter(slug=str(data["database_slug"]))
         if not databases.exists():
+            if is_hidden_slug(user, str(data["database_slug"])):
+                raise HttpError(403, HIDDEN_MESSAGE)
             raise HttpError(404, "데이터베이스를 찾을 수 없습니다.")
     if data.get("workspace_id"):
         get_membership(user, int(data["workspace_id"]))
@@ -2586,6 +2607,7 @@ def get_comment(user, comment_id: int) -> RecordComment:
         raise HttpError(404, "댓글을 찾을 수 없습니다.")
     if not _membership_exists(user, comment.record.database.workspace_id):
         raise HttpError(403, "워크스페이스에 접근할 수 없습니다.")
+    require_visible_database(user, comment.record.database)
     return comment
 
 
@@ -2665,6 +2687,7 @@ def get_template(user, template_id: int) -> DatabaseTemplate:
         raise HttpError(404, "템플릿을 찾을 수 없습니다.")
     if not _membership_exists(user, template.database.workspace_id):
         raise HttpError(403, "워크스페이스에 접근할 수 없습니다.")
+    require_visible_database(user, template.database)
     return template
 
 
@@ -2749,12 +2772,14 @@ def delete_template(user, template_id: int) -> None:
 
 def list_trash(user, workspace_id: int) -> list[dict[str, Any]]:
     get_membership(user, workspace_id)
+    hidden = hidden_for(user, workspace_id)
     rows = (
         Record.all_objects.filter(
             deleted_at__isnull=False,
             database__workspace_id=workspace_id,
             database__deleted_at__isnull=True,
         )
+        .exclude(database_id__in=hidden.database_ids)
         .select_related("database")
         .order_by("-deleted_at", "-id")
     )
@@ -2774,7 +2799,7 @@ def list_trash(user, workspace_id: int) -> list[dict[str, Any]]:
     ]
     from workspace.tree import trash_pages
 
-    items.extend(trash_pages(workspace_id))
+    items.extend(trash_pages(workspace_id, hidden))
     items.sort(key=lambda item: (item["deleted_at"], item["id"]), reverse=True)
     return items[:TRASH_LIMIT]
 
@@ -2790,6 +2815,7 @@ def restore_record(user, record_id: int) -> dict[str, Any]:
         raise HttpError(404, "휴지통에서 레코드를 찾을 수 없습니다.")
     if not _membership_exists(user, record.database.workspace_id):
         raise HttpError(403, "워크스페이스에 접근할 수 없습니다.")
+    require_visible_database(user, record.database)
     from employee.guard import guard_record_body
     from workspace.access import require_content_write
 
@@ -2911,9 +2937,12 @@ def search_workspace(user, data: dict[str, Any], *, hide_ai: bool = False) -> di
         page__workspace_id=workspace_id,
         page__kind=Page.Kind.DOCUMENT,
     ).values("page_id")
-    documents = Page.objects.filter(workspace_id=workspace_id, kind=Page.Kind.DOCUMENT).filter(
-        Q(name__icontains=keyword) | Q(id__in=page_block_ids)
-    ).order_by("-updated_at", "-id")
+    documents = (
+        Page.objects.filter(workspace_id=workspace_id, kind=Page.Kind.DOCUMENT)
+        .filter(Q(name__icontains=keyword) | Q(id__in=page_block_ids))
+        .exclude(id__in=hidden_for(user, workspace_id).page_ids)
+        .order_by("-updated_at", "-id")
+    )
     need = page * page_size
     record_rows = list(records[:need])
     document_rows = list(documents[:need])

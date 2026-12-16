@@ -26,6 +26,7 @@ from repair.stock import StockShortage
 from workspace.models import Property, PropertyValue, Record, RecordActivity
 from document.utils import get_file_detail, search_files
 from mail import service as mail_service
+from workspace.page_access import unrestricted
 from workspace.utils import (
     accessible_databases,
     ai_visible_databases,
@@ -423,6 +424,13 @@ _TOOLS = [
                     "body": {"type": "string"},
                     "cc": {"type": "array", "items": {"type": "string"}},
                     "bcc": {"type": "array", "items": {"type": "string"}},
+                    "in_reply_to": {
+                        "type": "object",
+                        "description": "답장이면 원본 메일의 uid와 folder입니다.",
+                        "properties": {"uid": {"type": "string"}, "folder": {"type": "string"}},
+                        "required": ["uid"],
+                        "additionalProperties": False,
+                    },
                     "attachments": {
                         "type": "array",
                         "items": {
@@ -901,6 +909,7 @@ def _employee_matches(user, workspace_id: int, filters: list[dict[str, Any]]) ->
     ]
 
 
+@unrestricted()
 def find_self_employee(user, workspace_id: int) -> dict[str, Any]:
     """계정 이메일과 같은 임직원을 먼저 찾고, 없으면 계정 이름과 제목이 같은 행을 찾습니다.
 
@@ -970,6 +979,7 @@ def _today_attendance(user, workspace_id: int, employee_id: int) -> dict[str, An
     return rows[0]
 
 
+@unrestricted()
 def _clock_in_self(user, session: AgentSession, text: str) -> dict[str, Any] | None:
     if session.database_slug and session.database_slug != "attendance":
         return None
@@ -1282,6 +1292,14 @@ def _dispatch(session: AgentSession, user, name: str, arguments: dict[str, Any],
             mail_payload["bcc"] = [
                 str(item).strip() for item in arguments["bcc"] if str(item).strip()
             ]
+        reply = arguments.get("in_reply_to")
+        if reply:
+            if not isinstance(reply, dict) or not str(reply.get("uid") or "").strip():
+                raise HttpError(400, "답장할 메일의 uid가 필요합니다.")
+            mail_payload["in_reply_to"] = {
+                "uid": str(reply["uid"]).strip(),
+                "folder": str(reply.get("folder") or "").strip() or "INBOX",
+            }
         refs = arguments.get("attachments")
         if refs:
             if not isinstance(refs, list) or not all(isinstance(ref, dict) for ref in refs):
@@ -1645,6 +1663,7 @@ def _apply_proposed_action(user, session: AgentSession, action: ProposedAction) 
             cc=list(payload.get("cc") or []),
             bcc=list(payload.get("bcc") or []),
             attachment_refs=list(payload.get("attachments") or []),
+            in_reply_to=payload.get("in_reply_to") or None,
         )
         action.result = sent
         bucket = "mails"

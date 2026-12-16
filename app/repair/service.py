@@ -31,6 +31,7 @@ from repair.stock import (
 )
 from repair.validate import verify_document
 from workspace.models import PropertyValue, Record, Workspace, WorkspaceMember
+from workspace.page_access import unrestricted
 from workspace.utils import export_values, get_membership, update_record
 
 AFTER_SERVICE_SLUG = "after_service"
@@ -64,6 +65,7 @@ def preview_from_instruction(user, workspace_id: int, instruction: str, model: s
     return preview(user, workspace_id, draft_from_instruction(user, instruction, model))
 
 
+@unrestricted()
 def issue(
     user,
     payload: RepairIssueSchema,
@@ -123,6 +125,7 @@ def issue(
     return statement
 
 
+@unrestricted()
 def cancel(user, statement_id: int, source: str) -> RepairStatement:
     """발급을 취소하고 실제로 뺀 수량만 재고에 되돌립니다."""
     workspace_id = get_statement(user, statement_id).workspace_id

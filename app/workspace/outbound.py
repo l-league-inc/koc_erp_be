@@ -20,6 +20,14 @@ class WorkspaceMemberResponseSchema(Schema):
     role: str
 
 
+class PageAccessResponseSchema(Schema):
+    user_id: int
+    name: str
+    role: str
+    full_access: bool = Field(description="소유자·관리자라서 모든 페이지를 보면 true")
+    hidden: list[str] = Field(description="숨긴 페이지 키. section:{키} 또는 database:{id}")
+
+
 class WorkspaceMemberDetailResponseSchema(Schema):
     user_id: int
     name: str

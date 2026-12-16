@@ -81,6 +81,7 @@ KOC 워크스페이스의 데이터 원본은 Django입니다. Notion.com과 동
 
 ## 권한
 
+- 직원별 숨긴 페이지는 `WorkspaceMember.hidden_pages`에 있고 `workspace/page_access.py`가 막습니다. `get_database`·`get_record`·`get_page`·`accessible_databases` 같은 공통 함수가 기본으로 확인하므로, 새 조회 코드는 이 함수를 씁니다. `Record.objects`를 직접 읽는 목록은 `hidden_for`로 따로 빼야 합니다. 본인 범위를 스스로 확인하는 전용 기능만 `unrestricted()`를 씁니다. 계약은 [workspace_page_access_frontend.md](workspace_page_access_frontend.md)입니다.
 - 멤버가 아닌 워크스페이스 데이터는 403입니다. 없는 id는 404입니다.
 - 워크스페이스 수정은 `owner`와 `admin`, 삭제는 `owner`만 가능합니다.
 - 데이터베이스, 속성, 레코드, 블록, 보기, 템플릿, 댓글 작성, 휴지통 조회와 복원은 기본적으로 멤버라면 가능합니다.
@@ -165,7 +166,7 @@ kind: read 조회, write 본인 범위 추가·수정, decide 관리자 결정(d
 | `workbot_create`, `workbot_update`, `workbot_run`, `workbot_run_confirm` | `/api/v1/workbot...` | write | 수정·실행·확정은 만든 사람이나 관리자 |
 | `document_spaces`, `document_folders`, `document_files`, `document_search`, `document_get`, `document_mail_history`, `document_download` | `/api/v1/document/{workspace_id}/...` | read | 개인 문서함은 본인만 |
 | `mail_accounts`, `mail_list`, `mail_get` | `GET /api/v1/mail/...` | read | 본인 계정 |
-| `mail_send` | `POST /api/v1/mail/send` | send | 확인 후 한 번. 받은 메일 첨부·문서함 파일을 붙일 수 있음 |
+| `mail_send` | `POST /api/v1/mail/send` | send | 확인 후 한 번. 받은 메일 첨부·문서함 파일을 붙이고 답장을 원본에 이을 수 있음 |
 | `estimate_draft`, `estimate_from_instruction`, `estimate_pdf` | `POST /api/v1/estimate/documents/.../json` | write | 레코드 저장 없음 |
 | `estimate_send` | `POST /api/v1/estimate/documents/send` | send | 확인 후 한 번 |
 | `repair_draft`, `repair_from_instruction` | `POST /api/v1/repair/documents/.../json` | write | 저장과 재고 변경 없음 |

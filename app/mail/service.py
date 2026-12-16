@@ -42,6 +42,7 @@ def serialize_account(account: UserMailAccount | None) -> dict[str, Any]:
             "last_verified_at": None,
             "last_error": "",
             "notify_importances": list(LEVELS),
+            "attachment_limits": outgoing.limits(),
         }
     return {
         "configured": True,
@@ -52,6 +53,7 @@ def serialize_account(account: UserMailAccount | None) -> dict[str, Any]:
         "last_verified_at": account.last_verified_at,
         "last_error": account.last_error or "",
         "notify_importances": normalize_levels(account.notify_importances),
+        "attachment_limits": outgoing.limits(),
     }
 
 
@@ -215,6 +217,18 @@ def get_attachment(
         raise
 
 
+def get_reply_source(user, uid: str, *, folder: str = "INBOX") -> tuple[str, dict[str, Any]]:
+    """내 메일 주소와, 답장할 원본의 머리글·본문입니다."""
+    account = _load_account(user)
+    username, password = _credentials(account)
+    server = _server_for(account.provider)
+    source = daum.get_reply_source(
+        username, password, uid, server, folder=(folder or "").strip() or "INBOX"
+    )
+    own = username if "@" in username else f"{username}@{server.default_domain}"
+    return own, source
+
+
 def describe_attachments(user, refs: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
     """발송 초안에 넣을 첨부입니다. 파일 이름·형식·크기를 붙이고, 없거나 볼 수 없으면 400·404입니다."""
     return outgoing.describe(
@@ -234,15 +248,26 @@ def send_message(
     bcc: list[str] | None = None,
     attachments: list[outgoing.OutgoingFile] | None = None,
     attachment_refs: list[dict[str, Any]] | None = None,
+    in_reply_to: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """메일을 보냅니다.
 
     attachments는 바이트가 있는 파일, attachment_refs는 메일 첨부나 문서함 파일을 가리키는 값입니다.
     첨부를 하나라도 가져오지 못하면 메일을 보내지 않습니다.
+    in_reply_to는 답장할 원본의 {uid, folder}입니다. 상대 메일함에서 같은 대화로 묶이게 합니다.
     """
     account = _load_account(user)
     username, password = _credentials(account)
     server = _server_for(account.provider)
+    thread_headers: dict[str, str] = {}
+    if in_reply_to:
+        thread_headers = daum.get_thread_headers(
+            username,
+            password,
+            str(in_reply_to.get("uid") or "").strip(),
+            server,
+            folder=str(in_reply_to.get("folder") or "").strip() or "INBOX",
+        )
     files = outgoing.resolve(
         user,
         attachment_refs,
@@ -264,6 +289,7 @@ def send_message(
             cc=cc,
             bcc=bcc,
             attachments=files.files,
+            thread_headers=thread_headers,
         )
     except HttpError as exc:
         account.last_error = str(exc.message)

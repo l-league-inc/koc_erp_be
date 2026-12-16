@@ -25,8 +25,8 @@ SERVER_INSTRUCTIONS = (
     "수리내역서: repair_draft로 미리보기와 재고 차감 예정(stock)을 보여 주고 확인을 받은 뒤 repair_issue를 한 번만 부릅니다. "
     "발급하면 교체 부품이 재고에서 빠지므로 재고 quantity를 따로 고치지 않습니다. 발급 취소는 앱에서 합니다.\n"
     "회사 문서는 document_search로 찾고 document_get의 extracted_text로 읽습니다. 미디어 종류는 media_kind로 고릅니다.\n"
-    "미디어: 앱 사이드바의 미디어는 이 문서함입니다. 올리기는 ChatGPT 대화 첨부면 document_upload_attachment, "
-    "그 밖에는 document_upload_link로 받은 링크를 사용자에게 보여 줍니다. 받기는 document_search나 document_files로 찾아 document_download의 url을 링크로 보여 줍니다. "
+    "미디어: 앱 사이드바의 미디어는 이 문서함입니다. ChatGPT 대화에 첨부한 파일은 document_upload_attachment, "
+    "글로 된 내용은 document_save_text로 바로 저장합니다. document_upload_link는 바로 저장할 수 없을 때만 씁니다. 받기는 document_search나 document_files로 찾아 document_download의 url을 링크로 보여 줍니다. "
     "공유 문서함은 전 직원이 보므로 저장할 곳을 확인합니다.\n"
     "쓰기 도구가 실패하면 자동으로 다시 부르지 않고 오류 문구를 사용자에게 전합니다."
 )

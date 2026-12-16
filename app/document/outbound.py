@@ -123,6 +123,12 @@ class SavedFileSchema(Schema):
     index_status: str
 
 
+class TextSaveResponseSchema(SavedFileSchema):
+    location: str
+    folder_id: int
+    space_kind: str
+
+
 class FailedFileSchema(Schema):
     file_name: str
     detail: str

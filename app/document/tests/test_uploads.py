@@ -262,6 +262,45 @@ class MediaUploadTests(TestCase):
             )
         self.assertEqual(result["saved"][0]["original_filename"], "첨부 1.png")
 
+    # 텍스트 바로 저장
+
+    def _save_text(self, name: str, content: str, user=None) -> dict:
+        return uploads.save_text(
+            user or self.member, self.workspace.id, name, content, None, "shared"
+        )
+
+    def test_text_is_saved_as_written(self):
+        saved = self._save_text("test.txt", "test1234")
+        self.assertEqual(saved["location"], "공유 문서함")
+        self.assertEqual(self.s3.put_object.call_args.kwargs["Body"], b"test1234")
+        file = DocumentFile.objects.get(id=saved["id"])
+        self.assertEqual((file.size, file.content_type), (8, "text/plain"))
+        self.assertEqual(file.content_hash, hashlib.sha256(b"test1234").hexdigest())
+        self.assertEqual(
+            self._save_text("test.txt", "다른 내용")["original_filename"], "test (2).txt"
+        )
+
+    def test_csv_opens_in_excel(self):
+        self._save_text("목록.csv", "이름,수량\n볼트,3")
+        body = self.s3.put_object.call_args.kwargs["Body"]
+        self.assertTrue(body.startswith(b"\xef\xbb\xbf"))
+
+    def test_text_rejects_other_formats_empty_large_and_outsider(self):
+        for name, content in (
+            ("보고서.docx", "본문"),
+            ("이름만", "본문"),
+            ("a.txt", "  "),
+            ("a.txt", "\ud800"),
+            ("a.txt", "a" * (uploads.MAX_TEXT_BYTES + 1)),
+        ):
+            with self.subTest(name), self.assertRaises(HttpError) as raised:
+                self._save_text(name, content)
+            self.assertEqual(raised.exception.status_code, 400)
+        with self.assertRaises(HttpError) as denied:
+            self._save_text("a.txt", "본문", user=self.outsider)
+        self.assertEqual(denied.exception.status_code, 403)
+        self.s3.put_object.assert_not_called()
+
     # MCP 등록
 
     async def test_mcp_register_requires_uploaded_object(self):

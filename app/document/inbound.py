@@ -71,6 +71,11 @@ class AttachmentSaveSchema(UploadTargetSchema):
     files: list[ChatFileSchema]
 
 
+class TextSaveSchema(UploadTargetSchema):
+    file_name: str = Field(..., description="확장자까지 넣습니다. txt, md, csv, tsv, json만 됩니다.")
+    content: str = Field(..., description="파일 전체 내용입니다. 1MB까지입니다.")
+
+
 class LinkTicketSchema(Schema):
     file_name: str
     content_type: str = ""

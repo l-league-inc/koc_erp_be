@@ -33,6 +33,7 @@ class DocumentCatalogTests(SimpleTestCase):
         for name in (
             "document_upload_link",
             "document_upload_attachment",
+            "document_save_text",
             "document_upload",
             "document_register",
         ):
@@ -40,6 +41,17 @@ class DocumentCatalogTests(SimpleTestCase):
             self.assertFalse(safety["read_only"], name)
             self.assertFalse(safety["destructive"], name)
             self.assertFalse(safety["open_world"], name)
+
+    def test_link_is_described_as_fallback(self):
+        specs = {spec.name: spec for spec in build_catalog()}
+        link = specs["document_upload_link"].description
+        self.assertIn("바로 저장할 수 없을 때만", link)
+        self.assertIn("document_upload_attachment를", link)
+        self.assertIn("이 도구를 먼저", specs["document_upload_attachment"].description)
+        names = list(specs)
+        self.assertLess(
+            names.index("document_upload_attachment"), names.index("document_upload_link")
+        )
 
     def test_attachment_tool_follows_chatgpt_file_contract(self):
         spec = {spec.name: spec for spec in build_catalog()}["document_upload_attachment"]

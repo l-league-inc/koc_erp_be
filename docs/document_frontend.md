@@ -43,6 +43,7 @@ audience: frontend
 - `GET /file/{file_id}/mail` 발송 이력
 - `POST /upload-link` `{folder_id?, space_kind?}` → `url`, `expires_in`(1800), `folder_id`, `space_kind`, `location`. 로그인 없이 여는 업로드 페이지 주소입니다. `folder_id`가 없으면 `space_kind`(`shared`/`personal`, 기본 `personal`)의 최상위 폴더입니다
 - `POST /attachment` `{files, folder_id?, space_kind?}` ChatGPT 대화 첨부 저장. MCP 전용이라 앱 화면에서는 쓰지 않습니다
+- `POST /text` `{file_name, content, folder_id?, space_kind?}` 텍스트 파일 저장. 201
 - `GET /sync-cursor?space_id=` `{cursor}` 현재 변경 커서. 변경이 없으면 0
 - `GET /changes?space_id=&cursor=` `{changes, next_cursor}` 커서 이후 변경. 한 번에 최대 200건
 
@@ -73,13 +74,14 @@ audience: frontend
 
 문서함 조회, 검색, 상세, 다운로드, 업로드는 MCP에 열려 있습니다. 폴더 생성, 수정, 내용 교체, 삭제, 재색인, 동기화 URL은 열리지 않습니다.
 
-업로드 도구는 네 개입니다. 앱별 사용법은 [claude_code_plugin.md](claude_code_plugin.md)에 있습니다.
+업로드 도구는 다섯 개입니다. 첨부와 텍스트는 대화에서 바로 저장하고, 링크는 바로 저장할 수 없을 때 씁니다. 앱별 사용법은 [claude_code_plugin.md](claude_code_plugin.md)에 있습니다.
 
 - `document_upload_link`: 업로드 페이지(`/media/upload/{token}`) 링크를 만듭니다. 링크는 30분 동안 정해진 폴더에 올리기만 되고, 조회·삭제는 못 합니다. 파일은 만든 사람 이름으로 저장됩니다. 파일을 올릴 때마다 계정 상태, 멤버 여부, 폴더 권한을 다시 확인합니다. 링크를 가진 사람은 누구나 올릴 수 있습니다.
 - `document_upload_attachment`: ChatGPT가 `files`에 넣은 임시 주소에서 서버가 내려받습니다. 10개, 파일마다 100MB, 전체 100초까지입니다. 일부가 실패해도 나머지는 저장하고 `saved`와 `failed`로 나눠 돌려줍니다. 주소는 `MCP_ATTACHMENT_HOSTS`(기본 `oaiusercontent.com`)의 https만 받습니다.
+- `document_save_text`: 글로 된 내용을 txt, md, csv, tsv, json 파일로 바로 저장합니다. 1MB까지입니다. csv와 tsv는 Excel에서 한글이 깨지지 않게 BOM을 붙입니다.
 - `document_upload`, `document_register`: 앱의 업로드 URL 발급, 등록과 같은 API입니다. MCP로 등록하면 저장소에 같은 크기의 파일이 있는지 확인하고 없으면 400입니다.
 
-링크와 첨부는 같은 이름이 있으면 덮어쓰지 않고 `이름 (2).확장자`로 저장합니다. 업로드 페이지는 `POST /api/v1/document-link/{token}/ticket`과 `POST /api/v1/document-link/complete`를 쓰며, 앱 화면에서는 쓰지 않습니다.
+링크, 첨부, 텍스트는 같은 이름이 있으면 덮어쓰지 않고 `이름 (2).확장자`로 저장합니다. 업로드 페이지는 `POST /api/v1/document-link/{token}/ticket`과 `POST /api/v1/document-link/complete`를 쓰며, 앱 화면에서는 쓰지 않습니다.
 
 검색의 `media_kind`로 이미지, 오디오, 영상을 구분합니다. 공유 문서함 이미지는 장면 설명, 오디오는 앞 180초 전사, 영상은 장면 설명이 상세 `extracted_text`에 있습니다. 영상 `description_ko`는 첫 장면만입니다. 개인 문서함 미디어는 색인하지 않아 본문이 비어 있습니다. 다운로드는 첨부 URL이고, 그 주소로 내용을 읽지 않습니다. 작은 파일은 300초 뒤 만료됩니다.
 

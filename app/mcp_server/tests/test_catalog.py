@@ -68,6 +68,7 @@ EXPECTED_TOOLS = {
     "document_download",
     "document_upload_link",
     "document_upload_attachment",
+    "document_save_text",
     "document_upload",
     "document_register",
     "mail_accounts",

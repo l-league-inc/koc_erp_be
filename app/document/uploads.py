@@ -2,6 +2,7 @@
 
 - 업로드 링크: 로그인 없이 브라우저로 여는 짧은 주소입니다. 정해진 폴더에 올리는 것만 됩니다.
 - 대화 첨부: ChatGPT가 넘긴 임시 주소에서 서버가 내려받아 저장합니다.
+- 텍스트: 대화에서 쓴 내용을 그대로 파일로 저장합니다.
 """
 
 import hashlib
@@ -30,6 +31,7 @@ from document.storage import (
     build_object_key,
     clean_content_type,
     display_filename,
+    upload_bytes,
     upload_from_path,
 )
 from document.utils import create_file, create_upload, find_folder, folder_path
@@ -48,6 +50,16 @@ MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024
 # MCP 호출 제한(120초) 안에 끝나게 합니다.
 ATTACHMENT_DEADLINE_SECONDS = 100.0
 _CHUNK_BYTES = 1024 * 1024
+MAX_TEXT_BYTES = 1024 * 1024
+TEXT_CONTENT_TYPES = {
+    ".txt": "text/plain",
+    ".md": "text/markdown",
+    ".csv": "text/csv",
+    ".tsv": "text/tab-separated-values",
+    ".json": "application/json",
+}
+# BOM이 없으면 Excel이 한글을 깨뜨립니다.
+_EXCEL_EXTENSIONS = {".csv", ".tsv"}
 
 _SPACE_LABELS = {
     DocumentSpace.Kind.SHARED: "공유 문서함",
@@ -174,6 +186,48 @@ def save_attachments(
         "space_kind": folder.space.kind,
         "saved": saved,
         "failed": failed,
+    }
+
+
+def save_text(
+    user,
+    workspace_id: int,
+    file_name: str,
+    content: str,
+    folder_id: int | None,
+    space_kind: str,
+) -> dict:
+    folder = find_folder(user, workspace_id, folder_id, space_kind)
+    filename = _filename(file_name)
+    extension = os.path.splitext(filename)[1].lower()
+    content_type = TEXT_CONTENT_TYPES.get(extension)
+    if content_type is None:
+        raise HttpError(400, "txt, md, csv, tsv, json 파일만 바로 저장할 수 있습니다.")
+    if not content.strip():
+        raise HttpError(400, "빈 파일은 저장할 수 없습니다.")
+    try:
+        body = content.encode("utf-8-sig" if extension in _EXCEL_EXTENSIONS else "utf-8")
+    except UnicodeEncodeError:
+        raise HttpError(400, "저장할 수 없는 문자가 있습니다.") from None
+    if len(body) > MAX_TEXT_BYTES:
+        raise HttpError(400, "바로 저장은 1MB까지입니다. 큰 파일은 업로드 링크로 올립니다.")
+    object_key = build_object_key(workspace_id, filename)
+    upload_bytes(body, object_key, content_type)
+    saved = _register(
+        user,
+        workspace_id,
+        folder,
+        object_key=object_key,
+        filename=filename,
+        content_type=content_type,
+        size=len(body),
+        content_hash=hashlib.sha256(body).hexdigest(),
+    )
+    return {
+        **saved,
+        "location": folder_label(folder),
+        "folder_id": folder.id,
+        "space_kind": folder.space.kind,
     }
 
 

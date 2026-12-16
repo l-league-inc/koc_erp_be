@@ -216,3 +216,6 @@ certs/*.crt
 /koc-erp-plugin-upload/
 /koc-erp-plugin/
 *.zip
+
+# 플러그인 media 스킬은 업로드 파일이 아니라 소스입니다.
+!clients/claude-plugin/koc-erp/skills/media/

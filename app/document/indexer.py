@@ -121,7 +121,7 @@ def extract_text(path: str, content_type: str, filename: str) -> str | None:
     if ext in {".hwp", ".hwpx"} or bare_mime in _HWP_MIMES or bare_mime in _HWPX_MIMES:
         return _extract_hwp(path)
     if mime.startswith("text/") or ext in _TEXT_EXTENSIONS:
-        with open(path, encoding="utf-8", errors="replace") as handle:
+        with open(path, encoding="utf-8-sig", errors="replace") as handle:
             return _db_text(handle.read())
     return None
 

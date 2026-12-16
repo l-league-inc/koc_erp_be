@@ -2,6 +2,7 @@
 
 import json
 from typing import Any
+from unittest.mock import patch
 
 import httpx
 from asgiref.sync import sync_to_async
@@ -164,3 +165,16 @@ class McpEndToEndTests(TransactionTestCase):
         self.assertEqual(saved["location"], "내 문서함")
         self.assertEqual(saved["saved"], [])
         self.assertEqual(saved["failed"][0]["file_name"], "a.png")
+
+        with patch("document.storage.get_s3_client") as client:
+            ok, text = await self._call(
+                self.member,
+                "document_save_text",
+                {
+                    "path_params": path_params,
+                    "body": {"file_name": "test.txt", "content": "test1234", "space_kind": "shared"},
+                },
+            )
+        self.assertTrue(ok, text)
+        self.assertEqual(text["original_filename"], "test.txt")
+        self.assertEqual(client.return_value.put_object.call_args.kwargs["Body"], b"test1234")

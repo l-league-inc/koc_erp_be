@@ -179,6 +179,15 @@ def upload_from_path(path: str, object_key: str, content_type: str) -> None:
         raise HttpError(502, "저장소에 파일을 올리지 못했습니다.") from None
 
 
+def upload_bytes(content: bytes, object_key: str, content_type: str) -> None:
+    try:
+        get_s3_client().put_object(
+            Bucket=_bucket(), Key=object_key, Body=content, ContentType=content_type
+        )
+    except (BotoCoreError, ClientError):
+        raise HttpError(502, "저장소에 파일을 올리지 못했습니다.") from None
+
+
 def download_to_temp(object_key: str, suffix: str) -> str:
     handle = tempfile.NamedTemporaryFile(delete=False, suffix=suffix[:16])
     path = handle.name

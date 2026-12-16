@@ -264,28 +264,43 @@ TOOLS: tuple[ToolDef, ...] = (
     ToolDef("document_mail_history", "GET", _DOC + "/file/{file_id}/mail", "read"),
     ToolDef("document_download", "POST", _DOC + "/file/{file_id}/download", "read"),
     ToolDef(
-        "document_upload_link",
-        "POST",
-        _DOC + "/upload-link",
-        "write",
-        note=(
-            "사용자가 미디어(문서함)에 파일을 올리고 싶어 하면 어느 앱에서나 쓸 수 있는 기본 방법입니다. "
-            "url을 마크다운 링크로 보여 주고 location(저장 위치)과 30분 제한을 알려 줍니다. "
-            "공유(전 직원이 봄)인지 개인인지 말하지 않았으면 먼저 묻습니다. "
-            "올렸다고 하면 document_files로 확인합니다. 링크가 있으면 누구나 그 폴더에 올릴 수 있으니 본인에게만 보여 줍니다."
-        ),
-    ),
-    ToolDef(
         "document_upload_attachment",
         "POST",
         _DOC + "/attachment",
         "write",
         file_param="files",
         note=(
-            "ChatGPT 대화에 첨부한 파일 전용입니다. files는 ChatGPT가 채우며 주소를 지어내지 않습니다. "
-            "Claude에서는 쓸 수 없으니 document_upload_link를 씁니다. "
+            "ChatGPT 대화에 첨부 파일이 있고 저장해 달라고 하면 업로드 링크를 만들지 말고 이 도구를 먼저 부릅니다. "
+            "files에 첨부 파일을 넣으면 사용자가 더 할 일 없이 저장됩니다. files는 ChatGPT가 채우며 주소를 지어내지 않습니다. "
+            "Claude에서는 첨부가 전달되지 않아 쓸 수 없습니다. 글로 된 파일은 document_save_text, 그 밖에는 document_upload_link를 씁니다. "
             "공유(전 직원이 봄)인지 개인인지 말하지 않았으면 먼저 묻습니다. "
-            "failed가 있으면 이유를 전하고, 크기나 시간 때문이면 document_upload_link를 안내합니다."
+            "failed가 있으면 이유를 그대로 전하고 document_upload_link를 안내합니다."
+        ),
+    ),
+    ToolDef(
+        "document_save_text",
+        "POST",
+        _DOC + "/text",
+        "write",
+        note=(
+            "대화에서 쓴 글이나 내용을 전부 알고 있는 텍스트 파일을 링크 없이 바로 저장합니다. 회의록, 메모, 표(csv)에 씁니다. "
+            "content에는 줄이거나 고치지 않은 전체 내용을 넣습니다. 첨부 파일의 일부만 읽었다면 쓰지 않습니다. "
+            "사진, PDF, Word, Excel 파일은 이 도구로 만들 수 없습니다. "
+            "공유(전 직원이 봄)인지 개인인지 말하지 않았으면 먼저 묻습니다."
+        ),
+    ),
+    ToolDef(
+        "document_upload_link",
+        "POST",
+        _DOC + "/upload-link",
+        "write",
+        note=(
+            "바로 저장할 수 없을 때만 쓰는 대안입니다. ChatGPT 대화에 첨부 파일이 있으면 document_upload_attachment를, "
+            "글로 된 파일이면 document_save_text를 먼저 부릅니다. "
+            "파일이 대화에 없거나, 100MB를 넘거나, 바로 저장이 실패했거나, Claude에서 사진·PDF 같은 파일을 올릴 때 씁니다. "
+            "url을 마크다운 링크로 보여 주고 location(저장 위치)과 30분 제한을 알려 줍니다. "
+            "공유(전 직원이 봄)인지 개인인지 말하지 않았으면 먼저 묻습니다. "
+            "올렸다고 하면 document_files로 확인합니다. 링크가 있으면 누구나 그 폴더에 올릴 수 있으니 본인에게만 보여 줍니다."
         ),
     ),
     ToolDef(

@@ -13,6 +13,7 @@ from document.inbound import (
     FolderUpdateSchema,
     LinkCompleteSchema,
     LinkTicketSchema,
+    TextSaveSchema,
     UploadRequestSchema,
     UploadTargetSchema,
 )
@@ -30,6 +31,7 @@ from document.outbound import (
     SearchHitSchema,
     SpaceResponseSchema,
     SyncCursorResponseSchema,
+    TextSaveResponseSchema,
     UploadLinkResponseSchema,
     UploadResponseSchema,
 )
@@ -39,6 +41,7 @@ from document.uploads import (
     create_upload_link,
     register_uploaded_file,
     save_attachments,
+    save_text,
 )
 from document.utils import (
     client_source,
@@ -378,7 +381,7 @@ async def create_file_api(request, workspace_id: int, payload: FileCreateSchema)
 
 @router.post(
     "/{workspace_id}/upload-link",
-    summary="[C] 업로드 링크 생성",
+    summary="[C] 업로드 링크 생성(바로 저장할 수 없을 때)",
     description=(
         "브라우저에서 파일을 끌어다 놓아 올리는 링크를 만듭니다. 로그인 없이 열리고 30분 동안 정해진 폴더에 올리기만 됩니다. "
         "여러 파일을 올릴 수 있고 파일마다 1GB까지입니다. 같은 이름이 있으면 덮어쓰지 않고 번호를 붙입니다."
@@ -394,7 +397,7 @@ async def create_upload_link_api(request, workspace_id: int, payload: UploadTarg
 
 @router.post(
     "/{workspace_id}/attachment",
-    summary="[C] 대화 첨부 저장",
+    summary="[C] 대화 첨부 파일 바로 저장",
     description=(
         "ChatGPT 대화에 첨부한 파일을 문서함에 저장합니다. 한 번에 10개, 파일마다 100MB까지입니다. "
         "저장한 파일은 saved, 실패한 파일과 이유는 failed입니다. 같은 이름이 있으면 덮어쓰지 않고 번호를 붙입니다."
@@ -406,6 +409,27 @@ async def save_attachment_api(request, workspace_id: int, payload: AttachmentSav
     data = _dump(payload)
     return await sync_to_async(save_attachments)(
         request.auth, workspace_id, data["files"], data["folder_id"], data["space_kind"]
+    )
+
+
+@router.post(
+    "/{workspace_id}/text",
+    summary="[C] 텍스트 파일 바로 저장",
+    description=(
+        "글로 된 내용을 txt, md, csv, tsv, json 파일로 문서함에 저장합니다. 1MB까지입니다. "
+        "같은 이름이 있으면 덮어쓰지 않고 번호를 붙입니다."
+    ),
+    response={201: TextSaveResponseSchema},
+    auth=jwt_auth,
+)
+async def save_text_api(request, workspace_id: int, payload: TextSaveSchema):
+    return 201, await sync_to_async(save_text)(
+        request.auth,
+        workspace_id,
+        payload.file_name,
+        payload.content,
+        payload.folder_id,
+        payload.space_kind,
     )
 
 

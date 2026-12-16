@@ -410,7 +410,11 @@ _TOOLS = [
         "type": "function",
         "function": {
             "name": "propose_send_mail",
-            "description": "메일 발송 초안을 만듭니다. 사용자가 확정하기 전에는 발송하지 않습니다.",
+            "description": (
+                "메일 발송 초안을 만듭니다. 사용자가 확정하기 전에는 발송하지 않습니다. "
+                "첨부는 attachments에 넣습니다. 메일의 첨부는 source mail과 get_mail의 uid, folder, part_id이고, "
+                "회사 문서는 source document와 search_documents의 file_id입니다. 최대 20개, 합계 25MB입니다."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -419,6 +423,21 @@ _TOOLS = [
                     "body": {"type": "string"},
                     "cc": {"type": "array", "items": {"type": "string"}},
                     "bcc": {"type": "array", "items": {"type": "string"}},
+                    "attachments": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "source": {"type": "string", "enum": ["mail", "document"]},
+                                "uid": {"type": "string"},
+                                "folder": {"type": "string"},
+                                "part_id": {"type": "string"},
+                                "file_id": {"type": "integer"},
+                            },
+                            "required": ["source"],
+                            "additionalProperties": False,
+                        },
+                    },
                 },
                 "required": ["to", "subject", "body"],
                 "additionalProperties": False,
@@ -656,6 +675,9 @@ def _action_label(action: ProposedAction) -> str:
         subject = _preview(str(payload.get("subject") or ""))
         if subject:
             parts.append(f"제목 {subject}")
+        names = ", ".join(str(item.get("filename")) for item in payload.get("attachments") or [])
+        if names:
+            parts.append(f"첨부 {_preview(names)}")
     elif action.kind == ProposedAction.Kind.CREATE_ESTIMATE:
         client = _preview(str(payload.get("client") or ""))
         filename = _preview(str(result.get("filename") or ""))
@@ -1260,6 +1282,14 @@ def _dispatch(session: AgentSession, user, name: str, arguments: dict[str, Any],
             mail_payload["bcc"] = [
                 str(item).strip() for item in arguments["bcc"] if str(item).strip()
             ]
+        refs = arguments.get("attachments")
+        if refs:
+            if not isinstance(refs, list) or not all(isinstance(ref, dict) for ref in refs):
+                raise HttpError(400, "attachments는 객체 배열이어야 합니다.")
+            # 문서는 이 대화의 워크스페이스 것만 붙입니다.
+            mail_payload["attachments"] = mail_service.describe_attachments(
+                user, [{**ref, "workspace_id": session.workspace_id} for ref in refs]
+            )
         action = ProposedAction.objects.create(
             session=session,
             kind=ProposedAction.Kind.SEND_MAIL,
@@ -1614,6 +1644,7 @@ def _apply_proposed_action(user, session: AgentSession, action: ProposedAction) 
             body=str(payload.get("body") or ""),
             cc=list(payload.get("cc") or []),
             bcc=list(payload.get("bcc") or []),
+            attachment_refs=list(payload.get("attachments") or []),
         )
         action.result = sent
         bucket = "mails"

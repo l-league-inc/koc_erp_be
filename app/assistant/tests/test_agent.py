@@ -1190,6 +1190,66 @@ class AgentApiTests(TestCase):
         self.assertEqual(confirmed.json()["skills"], [])
         self.assertEqual(confirmed.json()["mails"][0]["subject"], "회신")
 
+    async def test_mail_draft_shows_attachment_and_sends_it_on_confirm(self):
+        workspace_id = await self._workspace_id()
+        session = await self.client.post(
+            "/session",
+            json={"workspace_id": workspace_id},
+            headers=self.headers(),
+        )
+        session_id = session.json()["id"]
+        stored = await sync_to_async(AgentSession.objects.get)(id=session_id)
+        arguments = {
+            "to": ["client@example.com"],
+            "subject": "전달",
+            "body": "첨부를 전달합니다.",
+            "attachments": [{"source": "mail", "uid": "7", "part_id": "2"}],
+        }
+        part = {
+            "part_id": "2",
+            "filename": "견적 요청서.pdf",
+            "content_type": "application/pdf",
+            "size": 10,
+        }
+        with patch(
+            "assistant.agent.mail_service.get_message", return_value={"attachments": [part]}
+        ):
+            action = await sync_to_async(_dispatch)(
+                stored, self.user, "propose_send_mail", arguments, []
+            )
+            with self.assertRaises(HttpError) as missing:
+                await sync_to_async(_dispatch)(
+                    stored,
+                    self.user,
+                    "propose_send_mail",
+                    {**arguments, "attachments": [{"source": "mail", "uid": "7", "part_id": "9"}]},
+                    [],
+                )
+        self.assertEqual(missing.exception.status_code, 404)
+        expected = {"source": "mail", "uid": "7", "folder": "INBOX", **part}
+        self.assertEqual(action["payload"]["attachments"], [expected])
+
+        sent_file = {"filename": "견적 요청서.pdf", "content_type": "application/pdf", "size": 10}
+        with patch(
+            "assistant.agent.mail_service.send_message",
+            return_value={
+                "sender": "owner@daum.net",
+                "to": ["client@example.com"],
+                "cc": [],
+                "bcc": [],
+                "subject": "전달",
+                "attachments": [sent_file],
+            },
+        ) as sent:
+            confirmed = await self.client.post(
+                f"/session/{session_id}/confirm",
+                json={"action_ids": [action["id"]]},
+                headers=self.headers(),
+            )
+        self.assertEqual(confirmed.status_code, 200, confirmed.json())
+        self.assertEqual(sent.call_args.kwargs["attachment_refs"], [expected])
+        self.assertEqual(confirmed.json()["mails"][0]["attachments"], [sent_file])
+
     async def test_web_search_skill_reads_the_web_without_a_draft(self):
         workspace_id = await self._workspace_id()
         listed = await self.client.get(

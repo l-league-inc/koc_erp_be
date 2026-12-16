@@ -165,7 +165,7 @@ kind: read 조회, write 본인 범위 추가·수정, decide 관리자 결정(d
 | `workbot_create`, `workbot_update`, `workbot_run`, `workbot_run_confirm` | `/api/v1/workbot...` | write | 수정·실행·확정은 만든 사람이나 관리자 |
 | `document_spaces`, `document_folders`, `document_files`, `document_search`, `document_get`, `document_mail_history`, `document_download` | `/api/v1/document/{workspace_id}/...` | read | 개인 문서함은 본인만 |
 | `mail_accounts`, `mail_list`, `mail_get` | `GET /api/v1/mail/...` | read | 본인 계정 |
-| `mail_send` | `POST /api/v1/mail/send` | send | 확인 후 한 번 |
+| `mail_send` | `POST /api/v1/mail/send` | send | 확인 후 한 번. 받은 메일 첨부·문서함 파일을 붙일 수 있음 |
 | `estimate_draft`, `estimate_from_instruction`, `estimate_pdf` | `POST /api/v1/estimate/documents/.../json` | write | 레코드 저장 없음 |
 | `estimate_send` | `POST /api/v1/estimate/documents/send` | send | 확인 후 한 번 |
 | `repair_draft`, `repair_from_instruction` | `POST /api/v1/repair/documents/.../json` | write | 저장과 재고 변경 없음 |

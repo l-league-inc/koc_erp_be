@@ -19,6 +19,9 @@ logger = logging.getLogger("mcp_server")
 _PATH_PARAM = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _REQUEST_TIMEOUT_SECONDS = 30.0
 _INSTRUCTION_TIMEOUT_SECONDS = 120.0
+# 첨부를 내려받아 보내는 동안 끊기면 이미 나간 메일을 실패로 보고 다시 보내게 됩니다.
+_MAIL_SEND_TIMEOUT_SECONDS = 120.0
+_MAIL_SEND_PATH = "/api/v1/mail/send"
 _INSTRUCTION_PATHS = (
     "/api/v1/estimate/documents/from-instruction",
     "/api/v1/repair/documents/from-instruction",
@@ -28,6 +31,8 @@ _INSTRUCTION_PATHS = (
 def request_timeout(path: str, default: float = _REQUEST_TIMEOUT_SECONDS) -> float:
     if path.startswith(_INSTRUCTION_PATHS):
         return max(default, _INSTRUCTION_TIMEOUT_SECONDS)
+    if path == _MAIL_SEND_PATH:
+        return max(default, _MAIL_SEND_TIMEOUT_SECONDS)
     return default
 
 

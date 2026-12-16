@@ -14,7 +14,7 @@ Daum은 `imap.daum.net:993`(SSL), `smtp.daum.net:465`(SSL)입니다. Naver는 `i
 1. 설정 화면에서 `GET /api/v1/mail/account`로 연결 여부를 그립니다. `configured`가 false면 등록 폼을 보여 줍니다.
 2. 제공자, 아이디, 앱 비밀번호를 `PUT /api/v1/mail/account`로 보냅니다. 서버가 IMAP·SMTP 연결을 확인한 뒤 저장합니다. 실패하면 400/502와 안내 문구입니다.
 3. 목록은 `GET /api/v1/mail/messages`입니다. 상세는 `GET /api/v1/mail/messages/{uid}`입니다. 첨부와 본문 속 이미지는 `GET /api/v1/mail/messages/{uid}/attachments/{part_id}`로 받습니다.
-4. 바로 보내려면 `POST /api/v1/mail/send`입니다.
+4. 바로 보내려면 `POST /api/v1/mail/send`입니다. 받은 메일의 첨부와 회사 문서함 파일도 붙일 수 있습니다. PC에서 고른 파일을 붙이면 `POST /api/v1/mail/send/files`를 씁니다.
 5. 연결 해제는 `DELETE /api/v1/mail/account`입니다. 204면 설정 화면을 비웁니다.
 6. 업무 대화에서 메일 확인·회신을 하면 고정 스킬 `mail`이 절차를 따릅니다. 발송은 초안(`send_mail`)이고, 사용자가 확정한 뒤에만 나갑니다.
 7. 서버가 약 60초마다 받은편지함의 새 메일을 확인합니다. 도착하면 기존 알림으로 옵니다. 제목과 앞부분으로 중요도를 `urgent`(긴급), `normal`(보통), `low`(낮음)으로 나눕니다. 알림 문구는 `[긴급] 제목 · 보낸 사람`처럼 중요도 한글이 앞에 붙습니다.
@@ -32,7 +32,8 @@ Daum은 `imap.daum.net:993`(SSL), `smtp.daum.net:465`(SSL)입니다. Naver는 `i
 - `GET /messages/{uid}` 본문, 원본 HTML·텍스트, 첨부 목록. 쿼리 `folder`
 - `GET /messages/{uid}/attachments/{part_id}` 첨부 원본 파일. 쿼리 `folder`
 - `folder`는 메일 서버의 폴더 이름입니다. 공백과 한글은 URL 인코딩만 해서 그대로 보냅니다(`Sent%20Messages`). 서버에 없는 폴더는 400 `메일함 폴더를 열 수 없습니다.`입니다.
-- `POST /send` 즉시 발송
+- `POST /send` 즉시 발송(JSON). 받은 메일 첨부·문서함 파일을 `attachments`로 지정
+- `POST /send/files` 즉시 발송(multipart). PC 파일 올리기. `attachments`와 함께 쓸 수 있음
 
 ### 계정 등록
 
@@ -218,7 +219,11 @@ Daum은 `imap.daum.net:993`(SSL), `smtp.daum.net:465`(SSL)입니다. Naver는 `i
   "subject": "회신드립니다",
   "body": "확인했습니다.",
   "cc": [],
-  "bcc": []
+  "bcc": [],
+  "attachments": [
+    { "source": "mail", "uid": "12345", "folder": "INBOX", "part_id": "2" },
+    { "source": "document", "workspace_id": 1, "file_id": 87 }
+  ]
 }
 ```
 
@@ -230,13 +235,60 @@ Daum은 `imap.daum.net:993`(SSL), `smtp.daum.net:465`(SSL)입니다. Naver는 `i
   "to": ["client@example.com"],
   "cc": [],
   "bcc": [],
-  "subject": "회신드립니다"
+  "subject": "회신드립니다",
+  "attachments": [
+    { "filename": "견적 요청서.pdf", "content_type": "application/pdf", "size": 482113 },
+    { "filename": "회사소개서.pdf", "content_type": "application/pdf", "size": 1203311 }
+  ]
 }
 ```
 
+`attachments`는 선택입니다. 빼면 첨부 없이 보냅니다.
+
+#### 첨부 세 가지
+
+| 붙일 파일 | 방법 | 필요한 값 |
+|-----------|------|-----------|
+| 받은 메일의 첨부 | `attachments`에 `source: "mail"` | `uid`, `folder`(기본 `INBOX`), `part_id`. 메일 상세의 값 그대로 |
+| 회사 문서함 파일 | `attachments`에 `source: "document"` | `workspace_id`, `file_id`. 볼 수 있는 문서만 |
+| PC에서 고른 파일 | `POST /send/files`의 `files` | 파일 |
+
+받은 메일의 첨부는 서버가 메일함에서 직접 가져옵니다. 화면에서 내려받아 다시 올리지 않습니다.
+
+전달 화면은 상세 응답의 `attachments` 중 `inline`이 false인 항목을 기본으로 골라 두고, 사용자가 뺀 것을 제외해 보냅니다. 제목의 `FW:`와 인용 본문은 화면이 `subject`와 `body`에 넣습니다.
+
+#### 파일 올려 보내기
+
+`POST /send/files`는 `multipart/form-data`입니다. `payload`는 `/send` 요청과 같은 JSON을 문자열로 넣고, `files`는 파일마다 한 번씩 넣습니다. 응답은 `/send`와 같습니다. 올린 파일은 서버에 저장하지 않습니다.
+
+```ts
+const form = new FormData();
+form.append("payload", JSON.stringify({ to, subject, body, cc, bcc, attachments }));
+files.forEach((file) => form.append("files", file));
+await fetch("/api/v1/mail/send/files", { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form });
+```
+
+`Content-Type` 헤더는 직접 넣지 않습니다. 브라우저가 boundary와 함께 넣습니다. 올릴 파일이 없으면 `/send`를 씁니다.
+
+#### 한도와 오류
+
+세 가지를 합쳐 최대 20개, 25MB입니다. 첨부를 하나라도 가져오지 못하면 메일을 보내지 않습니다.
+
+| 상태 | 문구 | 경우 |
+|------|------|------|
+| 400 | `첨부는 20개까지 보낼 수 있습니다.` | 개수 초과 |
+| 400 | `첨부는 모두 합쳐 25MB까지 보낼 수 있습니다.` | 용량 초과 |
+| 400 | `메일 용량이 메일 서버의 한도를 넘었습니다. 첨부를 줄여 주세요.` | 25MB 이하여도 Daum·Naver가 거절 |
+| 400 | `메일 첨부는 uid와 part_id가 필요합니다.` / `문서 첨부는 workspace_id와 file_id가 필요합니다.` | 값 누락 |
+| 404 | `첨부를 찾을 수 없습니다.` / `메일을 찾을 수 없습니다.` / `문서를 찾을 수 없습니다.` | 없거나 볼 수 없는 파일 |
+| 422 | 검증 오류 | 모르는 `source`, 잘못된 `payload` JSON |
+| 502 | `문서 파일을 가져오지 못했습니다.` / `메일 발송에 실패했습니다.` | 저장소·메일 서버 오류 |
+
+전달된 메일(`.eml`)은 `application/octet-stream` 파일로 붙습니다. 문서함 파일을 붙이면 그 문서의 발송 이력(`GET /api/v1/document/{workspace_id}/file/{file_id}/mail`)에 성공·실패가 남습니다. 이력의 받는 사람은 `to`와 `cc`이고 `bcc`는 남기지 않습니다.
+
 ## 에이전트
 
-고정 스킬 이름은 `mail`입니다. 도구는 `list_mails`, `get_mail`, `propose_send_mail`입니다. `get_mail`은 `body`와 첨부 메타만 모델에 넘기고 `html`·`text`는 넘기지 않습니다. 발송 초안 `kind`는 `send_mail`이고 `payload`는 `to`, `subject`, `body`, 선택 `cc`·`bcc`입니다. 확정 응답에 `mails` 배열이 추가됩니다. 항목은 `action_id`, `sender`, `to`, `cc`, `bcc`, `subject`입니다. 계정이 없으면 도구가 400을 내고, 화면은 설정으로 안내하면 됩니다.
+고정 스킬 이름은 `mail`입니다. 도구는 `list_mails`, `get_mail`, `propose_send_mail`입니다. `get_mail`은 `body`와 첨부 메타만 모델에 넘기고 `html`·`text`는 넘기지 않습니다. 발송 초안 `kind`는 `send_mail`이고 `payload`는 `to`, `subject`, `body`, 선택 `cc`·`bcc`·`attachments`입니다. `attachments` 항목은 `/send`의 지정 값에 `filename`, `content_type`, `size`가 더 있습니다. 확정 응답에 `mails` 배열이 추가됩니다. 항목은 `action_id`, `sender`, `to`, `cc`, `bcc`, `subject`, `attachments`입니다. 대화에서는 받은 메일의 첨부와 문서함 파일만 붙일 수 있습니다. 계정이 없으면 도구가 400을 내고, 화면은 설정으로 안내하면 됩니다.
 
 ## MCP
 
@@ -245,19 +297,21 @@ Daum은 `imap.daum.net:993`(SSL), `smtp.daum.net:465`(SSL)입니다. Naver는 `i
 - `GET /api/v1/mail/account`
 - `GET /api/v1/mail/messages`
 - `GET /api/v1/mail/messages/{uid}`. MCP 호출에서는 `html`·`text`가 빈 문자열이고 `body`와 `attachments`만 채웁니다.
-- `POST /api/v1/mail/send` (즉시 발송)
+- `POST /api/v1/mail/send` (즉시 발송). `attachments`로 받은 메일 첨부와 문서함 파일을 붙입니다
 
 열지 않는 것:
 
 - `PUT /account`, `PUT /account/notify`, `DELETE /account` (앱 비밀번호와 수신 범위 변경)
-- `GET /messages/{uid}/attachments/{part_id}` (파일 바이트)
+- `GET /messages/{uid}/attachments/{part_id}`, `POST /send/files` (파일 바이트)
 
 ## 구현 체크리스트
 
 - 설정 화면에 `daum`과 `naver` 중 하나를 고르게 한다. 응답 `provider`로 현재 연결을 표시한다.
 - 설정 화면에 비밀번호를 다시 보여 주지 않는다. `configured`와 `username_masked`만 쓴다.
 - `PUT` 실패 문구를 그대로 보여 준다.
-- 업무 대화에서 `send_mail` 초안이 `pending`일 때만 확정 버튼을 띄운다. 확정 전에는 보냈다고 표시하지 않는다.
+- 업무 대화에서 `send_mail` 초안이 `pending`일 때만 확정 버튼을 띄운다. 확정 전에는 보냈다고 표시하지 않는다. `payload.attachments`가 있으면 파일 이름과 크기를 확정 버튼 위에 보여 준다.
+- 메일 쓰기·회신·전달 화면에 파일 선택과 문서함 파일 선택을 둔다. 합계 용량을 보여 주고 25MB를 넘으면 보내기를 막는다.
+- 발송 중에는 보내기 버튼을 잠근다. 첨부가 크면 수십 초 걸릴 수 있고, 다시 누르면 두 번 나간다.
 - MCP/외부 에이전트용으로 계정 등록 UI는 앱 설정에만 둔다.
 - 로그인 후 `ws/notification/{user_id}/`를 연다. `new_notification`의 `notification.metadata.kind`가 `mail`이면 토스트를 띄우고, `importance`를 뱃지로 보여주고 `uid`로 메일 상세를 연다.
 - 소켓이 끊기면 다시 연결하고, 그 사이 알림은 목록 API로 맞춘다.
@@ -266,7 +320,8 @@ Daum은 `imap.daum.net:993`(SSL), `smtp.daum.net:465`(SSL)입니다. Naver는 `i
 ## 비범위
 
 - Gmail 등 Daum·Naver 외 제공자
-- 발송 첨부 업로드
+- 25MB를 넘는 대용량 첨부(링크 발송)
+- 올린 첨부의 임시 저장
 - 폴더 생성·이동 UI
 - MCP로 자격증명 저장
 - 워크봇 예약 발송

@@ -22,6 +22,7 @@ from mail.servers import MailServer
 _SNIPPET_LIMIT = 200
 _BODY_LIMIT = 20000
 _TIMEOUT = 30
+_SMTP_TOO_LARGE = 552
 _PART_ID = re.compile(r"^[1-9][0-9]*(?:\.[1-9][0-9]*)*$")
 # EUC-KR로 선언했지만 확장 완성형(CP949) 글자를 담은 한국 메일이 많습니다.
 _CHARSET_ALIASES = {
@@ -517,20 +518,35 @@ def get_attachment(
     folder: str = "INBOX",
 ) -> tuple[str, str, bytes]:
     """첨부·본문 속 이미지 파트 원본을 (파일명, Content-Type, 바이트)로 돌려줍니다."""
-    if not _PART_ID.match(part_id or ""):
+    return get_attachments(username, password, uid, [part_id], server, folder=folder)[0]
+
+
+def get_attachments(
+    username: str,
+    password: str,
+    uid: str,
+    part_ids: list[str],
+    server: MailServer,
+    *,
+    folder: str = "INBOX",
+) -> list[tuple[str, str, bytes]]:
+    """한 메일의 첨부 여러 개를 원문을 한 번만 받아 part_ids 순서로 돌려줍니다."""
+    if any(not _PART_ID.match(part_id or "") for part_id in part_ids):
         raise HttpError(400, "첨부 번호가 올바르지 않습니다.")
     _, raw = _fetch_raw(username, password, uid, server, folder)
-    msg = email.message_from_bytes(raw)
-    for current_id, part in _iter_leaves(msg):
-        if current_id != part_id:
-            continue
+    parts = dict(_iter_leaves(email.message_from_bytes(raw)))
+    files: list[tuple[str, str, bytes]] = []
+    for part_id in part_ids:
+        part = parts.get(part_id)
+        if part is None:
+            raise HttpError(404, "첨부를 찾을 수 없습니다.")
         content_type = part.get_content_type()
         if part.get_content_maintype() == "text":
             charset = part.get_content_charset()
             if charset:
                 content_type = f"{content_type}; charset={charset}"
-        return _part_filename(part_id, part), content_type, _part_bytes(part)
-    raise HttpError(404, "첨부를 찾을 수 없습니다.")
+        files.append((_part_filename(part_id, part), content_type, _part_bytes(part)))
+    return files
 
 
 def send_message(
@@ -569,7 +585,11 @@ def send_message(
     client = _smtp_login(username, password, server)
     try:
         client.send_message(message, from_addr=from_addr, to_addrs=all_recipients)
-    except smtplib.SMTPException as exc:
+    except smtplib.SMTPResponseException as exc:
+        if exc.smtp_code == _SMTP_TOO_LARGE:
+            raise HttpError(400, "메일 용량이 메일 서버의 한도를 넘었습니다. 첨부를 줄여 주세요.") from exc
+        raise HttpError(502, "메일 발송에 실패했습니다.") from exc
+    except (smtplib.SMTPException, OSError) as exc:
         raise HttpError(502, "메일 발송에 실패했습니다.") from exc
     finally:
         try:
@@ -582,4 +602,8 @@ def send_message(
         "cc": cc_list,
         "bcc": bcc_list,
         "subject": subject_text,
+        "attachments": [
+            {"filename": filename, "content_type": mime, "size": len(content)}
+            for filename, content, mime in attachments or []
+        ],
     }

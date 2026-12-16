@@ -137,6 +137,7 @@ class CatalogTests(SimpleTestCase):
             ("GET", "/api/v1/notification/read-all"),
             ("GET", "/api/v1/notification/test"),
             ("PUT", "/api/v1/mail/account"),
+            ("POST", "/api/v1/mail/send/files"),
             ("POST", "/api/v1/document/{workspace_id}/upload"),
             ("POST", "/api/v1/estimate/documents"),
             ("POST", "/api/v1/estimate/documents/pdf"),
@@ -186,6 +187,14 @@ class CatalogTests(SimpleTestCase):
             self.assertIn("확인을 받은 뒤 한 번만", self.by_name[name].description)
         self.assertIn("멤버 규칙", self.by_name["record_update"].description)
         self.assertIn("만든 사람이나", self.by_name["workbot_update"].description)
+
+    def test_mail_send_accepts_attachment_references(self):
+        body = self.by_name["mail_send"].input_schema["properties"]["body"]
+        item = body["properties"]["attachments"]["items"]
+        self.assertEqual(item["properties"]["source"]["enum"], ["mail", "document"])
+        self.assertIn("part_id", item["properties"])
+        self.assertIn("file_id", item["properties"])
+        self.assertNotIn("attachments", body["required"])
 
     def test_server_instructions_state_permission_rules(self):
         self.assertNotIn("메일을 보내지 않습니다", SERVER_INSTRUCTIONS)

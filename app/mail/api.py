@@ -1,12 +1,16 @@
 import re
+from typing import Any
 from urllib.parse import quote
 
 from asgiref.sync import sync_to_async
 from django.http import HttpResponse
-from ninja import Router
+from ninja import File, Form, Router, UploadedFile
+from ninja.errors import ValidationError
+from pydantic import ValidationError as PydanticValidationError
 
 from api.security import jwt_auth
 from mail import service
+from mail.attachments import read_uploads
 from mail.schema import (
     MailAccountResponseSchema,
     MailAccountUpsertSchema,
@@ -144,16 +148,51 @@ async def get_attachment_api(request, uid: str, part_id: str, folder: str = "INB
 @router.post(
     "/send",
     summary="[C] 메일 작성 발송",
-    description="SMTP로 메일을 발송합니다.",
+    description=(
+        "SMTP로 메일을 발송합니다. attachments로 받은 메일의 첨부(source=mail, uid, folder, part_id)나 "
+        "회사 문서함 파일(source=document, workspace_id, file_id)을 붙입니다. "
+        "최대 20개, 합계 25MB입니다. 첨부를 하나라도 가져오지 못하면 보내지 않습니다."
+    ),
     response=MailSendResponseSchema,
     auth=jwt_auth,
 )
 async def send_message_api(request, payload: MailSendSchema):
-    return await sync_to_async(service.send_message)(
-        request.auth,
+    return await sync_to_async(_send)(request.auth, payload, [])
+
+
+@router.post(
+    "/send/files",
+    summary="[C] 메일 작성 발송(파일 올리기)",
+    description=(
+        "PC에서 고른 파일을 붙여 발송합니다. multipart/form-data이고 payload는 /send 요청과 같은 JSON 문자열, "
+        "files는 파일입니다. payload의 attachments와 함께 쓸 수 있고 합쳐서 최대 20개, 25MB입니다. "
+        "올린 파일은 저장하지 않습니다."
+    ),
+    response=MailSendResponseSchema,
+    auth=jwt_auth,
+)
+async def send_message_with_files_api(
+    request,
+    payload: str = Form(...),
+    files: list[UploadedFile] = File(...),
+):
+    try:
+        data = MailSendSchema.model_validate_json(payload)
+    except PydanticValidationError as exc:
+        raise ValidationError(
+            exc.errors(include_url=False, include_context=False, include_input=False)
+        ) from None
+    return await sync_to_async(_send)(request.auth, data, files)
+
+
+def _send(user, payload: MailSendSchema, uploads: list[UploadedFile]) -> dict[str, Any]:
+    return service.send_message(
+        user,
         to=payload.to,
         subject=payload.subject,
         body=payload.body,
         cc=payload.cc,
         bcc=payload.bcc,
+        attachments=read_uploads(uploads),
+        attachment_refs=[item.model_dump() for item in payload.attachments],
     )

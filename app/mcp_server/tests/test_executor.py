@@ -209,7 +209,7 @@ class EstimateTimeoutTests(SimpleTestCase):
         self.assertEqual(request_timeout("/api/v1/estimate/documents/json"), 30)
         self.assertEqual(request_timeout("/api/v1/repair/documents/from-instruction/json"), 120)
         self.assertEqual(request_timeout("/api/v1/repair/statements"), 30)
-        self.assertEqual(request_timeout("/api/v1/mail/send"), 30)
+        self.assertEqual(request_timeout("/api/v1/mail/send"), 120)
 
 
 class McpAuthTests(SimpleTestCase):

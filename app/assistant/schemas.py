@@ -3,6 +3,8 @@ from typing import Any, Optional
 
 from ninja import Schema
 
+from mail.schema import MailSentAttachmentSchema
+
 
 class SessionCreateSchema(Schema):
     workspace_id: int
@@ -99,6 +101,7 @@ class ConfirmedMailSchema(Schema):
     cc: list[str]
     bcc: list[str]
     subject: str
+    attachments: list[MailSentAttachmentSchema] = []
 
 
 class ConfirmedEstimateSchema(Schema):

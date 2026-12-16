@@ -193,6 +193,12 @@ def get_file_detail(user, workspace_id: int, file_id: int) -> dict:
     return serialize_file(file, detail=True)
 
 
+def get_visible_file(user, workspace_id: int, file_id: int) -> DocumentFile:
+    """사용자가 볼 수 있는 문서입니다. 남의 개인 문서나 다른 워크스페이스 문서는 404입니다."""
+    _membership, file = _get_file(user, workspace_id, file_id)
+    return file
+
+
 def update_file(user, workspace_id: int, file_id: int, data: dict) -> dict:
     _membership, file = _get_file(user, workspace_id, file_id)
     folder = file.folder

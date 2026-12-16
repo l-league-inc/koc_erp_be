@@ -236,7 +236,7 @@ class DocumentDownload(CommonModel):
 
 
 class DocumentMailLog(CommonModel):
-    """문서 메일 발송 이력입니다. 발송 기능은 이후에 이 행을 만듭니다."""
+    """문서 메일 발송 이력입니다. 메일에 문서를 붙여 보내면 만듭니다."""
 
     class Status(models.TextChoices):
         PENDING = ("pending", "대기")

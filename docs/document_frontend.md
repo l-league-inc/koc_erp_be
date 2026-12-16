@@ -15,7 +15,7 @@ audience: frontend
 4. 업로드는 `POST .../upload`로 URL을 받은 뒤, 그 URL에 PUT하고 `POST .../file`로 등록합니다. PUT 헤더 `Content-Type`은 응답의 `content_type`과 같아야 합니다.
 5. 다운로드는 `POST .../file/{file_id}/download`의 `url`로 받습니다. 이 호출이 다운로드 이력을 남깁니다. 탐색기 동기화 클라이언트는 `POST .../file/{file_id}/sync-url`을 쓰고, 이 호출은 이력을 남기지 않습니다.
 6. 검색은 `GET .../file/search?q=`이고, 이미지만 보려면 `kind=image`를 붙입니다. `kind`는 `image`, `audio`, `video`이고 없으면 전체입니다. 본문은 `GET .../file/{file_id}`의 `extracted_text`입니다.
-7. 메일 발송 이력은 `GET .../file/{file_id}/mail`입니다. 발송 API는 아직 없습니다.
+7. 메일 발송 이력은 `GET .../file/{file_id}/mail`입니다. 문서를 메일에 붙이려면 `POST /api/v1/mail/send`의 `attachments`에 `{"source": "document", "workspace_id", "file_id"}`를 넣습니다. 보내면 이력이 남습니다. 계약은 [mail_frontend.md](mail_frontend.md)에 있습니다.
 
 개인 문서함은 소유자에게만 보입니다. 다른 멤버와 워크스페이스 관리자에게도 404입니다. 폴더와 파일은 같은 문서함 안에서만 옮길 수 있습니다.
 
@@ -65,7 +65,7 @@ audience: frontend
 - 업로드는 URL 발급, PUT, 등록 순서입니다. PUT 전에 `estimated_seconds`로 예상 시간을 보여 줍니다. 등록 응답의 `index_status`가 `pending`이면 색인 중입니다. 50MB를 넘는 파일의 `skipped`는 실패가 아니라 본문을 읽지 않은 상태입니다.
 - 다운로드 버튼은 `download` POST를 호출한 뒤 받은 URL로 이동합니다.
 - 검색 결과에서 상세로 들어가면 `extracted_text`를 미리보기로 씁니다. 미디어만 보여 줄 때는 `kind`를 붙입니다.
-- 메일 이력 화면은 목록 API만 붙이고, 보내기 버튼은 두지 않습니다.
+- 메일 이력 화면은 목록 API를 붙입니다. 문서의 메일 보내기는 그 문서를 첨부로 고른 메일 쓰기 화면을 엽니다.
 
 ## MCP
 
@@ -75,7 +75,6 @@ audience: frontend
 
 ## 비범위
 
-- 메일 첨부 발송
 - 개인 문서를 공유 문서함으로 옮기기
 - 폴더별 추가 공유 대상
 - hwp, xls, ppt

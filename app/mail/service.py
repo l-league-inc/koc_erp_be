@@ -8,6 +8,7 @@ from django.db import transaction
 from django.utils import timezone
 from ninja.errors import HttpError
 
+from mail import attachments as outgoing
 from mail import crypto, daum
 from mail.importance import LEVELS, normalize_levels
 from mail.models import UserMailAccount
@@ -214,6 +215,15 @@ def get_attachment(
         raise
 
 
+def describe_attachments(user, refs: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """발송 초안에 넣을 첨부입니다. 파일 이름·형식·크기를 붙이고, 없거나 볼 수 없으면 400·404입니다."""
+    return outgoing.describe(
+        user,
+        refs,
+        lambda uid, folder: get_message(user, uid, folder=folder),
+    )
+
+
 def send_message(
     user,
     *,
@@ -222,13 +232,29 @@ def send_message(
     body: str,
     cc: list[str] | None = None,
     bcc: list[str] | None = None,
-    attachments: list[tuple[str, bytes, str]] | None = None,
+    attachments: list[outgoing.OutgoingFile] | None = None,
+    attachment_refs: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
+    """메일을 보냅니다.
+
+    attachments는 바이트가 있는 파일, attachment_refs는 메일 첨부나 문서함 파일을 가리키는 값입니다.
+    첨부를 하나라도 가져오지 못하면 메일을 보내지 않습니다.
+    """
     account = _load_account(user)
     username, password = _credentials(account)
     server = _server_for(account.provider)
+    files = outgoing.resolve(
+        user,
+        attachment_refs,
+        lambda uid, folder, part_ids: daum.get_attachments(
+            username, password, uid, part_ids, server, folder=folder
+        ),
+        extra=attachments or [],
+    )
+    # 숨은 참조는 문서를 보는 다른 멤버에게 드러나므로 이력에 남기지 않습니다.
+    logged = [item.strip() for item in [*(to or []), *(cc or [])] if item and item.strip()]
     try:
-        return daum.send_message(
+        sent = daum.send_message(
             username,
             password,
             server,
@@ -237,9 +263,14 @@ def send_message(
             body=body,
             cc=cc,
             bcc=bcc,
-            attachments=attachments,
+            attachments=files.files,
         )
     except HttpError as exc:
         account.last_error = str(exc.message)
         account.save(update_fields=["last_error", "updated_at"])
+        outgoing.log_documents(
+            user, files.documents, recipients=logged, subject=subject or "", error=str(exc.message)
+        )
         raise
+    outgoing.log_documents(user, files.documents, recipients=logged, subject=sent["subject"])
+    return sent

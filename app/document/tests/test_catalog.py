@@ -42,12 +42,15 @@ class DocumentCatalogTests(SimpleTestCase):
             self.assertFalse(safety["destructive"], name)
             self.assertFalse(safety["open_world"], name)
 
-    def test_link_is_described_as_fallback(self):
+    def test_generated_files_are_saved_before_showing_link(self):
         specs = {spec.name: spec for spec in build_catalog()}
         link = specs["document_upload_link"].description
         self.assertIn("바로 저장할 수 없을 때만", link)
         self.assertIn("document_upload_attachment를", link)
-        self.assertIn("이 도구를 먼저", specs["document_upload_attachment"].description)
+        self.assertIn("'<direct_url>'", link)
+        attachment = specs["document_upload_attachment"].description
+        self.assertIn("이 도구를 먼저", attachment)
+        self.assertIn("ChatGPT가 이 대화에서 만든 파일", attachment)
         names = list(specs)
         self.assertLess(
             names.index("document_upload_attachment"), names.index("document_upload_link")

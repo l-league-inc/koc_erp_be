@@ -59,7 +59,7 @@ class UploadTargetSchema(Schema):
 
 
 class ChatFileSchema(Schema):
-    """ChatGPT가 첨부 파일마다 넘기는 값입니다. 필드 이름과 필수 여부는 Apps SDK 규격입니다."""
+    """ChatGPT가 첨부했거나 만든 파일마다 넘기는 값입니다. 필드 이름과 필수 여부는 Apps SDK 규격입니다."""
 
     download_url: str
     file_id: str

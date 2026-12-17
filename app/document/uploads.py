@@ -1,7 +1,8 @@
 """ChatGPT·Claude에서 미디어(문서함)로 파일을 올리는 방법입니다.
 
 - 업로드 링크: 로그인 없이 브라우저로 여는 짧은 주소입니다. 같은 문서함의 폴더를 골라 올리는 것만 됩니다.
-- 대화 첨부: ChatGPT가 넘긴 임시 주소에서 서버가 내려받아 저장합니다.
+- 바로 올리기: Claude가 작업 공간에서 만든 파일을 같은 링크의 direct_url로 한 번에 보내 저장합니다.
+- 대화 파일: 첨부했거나 ChatGPT가 만든 파일을 ChatGPT가 넘긴 임시 주소에서 서버가 내려받아 저장합니다.
 - 텍스트: 대화에서 쓴 내용을 그대로 파일로 저장합니다.
 """
 
@@ -20,6 +21,7 @@ import httpx
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core import signing
+from django.core.files.uploadedfile import TemporaryUploadedFile, UploadedFile
 from django.urls import reverse
 from ninja.errors import HttpError
 
@@ -58,6 +60,13 @@ TEXT_CONTENT_TYPES = {
     ".tsv": "text/tab-separated-values",
     ".json": "application/json",
 }
+# 서버 이미지의 mimetypes는 Office 형식을 모릅니다.
+_OFFICE_CONTENT_TYPES = {
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+}
+_UNKNOWN_CONTENT_TYPE = "application/octet-stream"
 # BOM이 없으면 Excel이 한글을 깨뜨립니다.
 _EXCEL_EXTENSIONS = {".csv", ".tsv"}
 
@@ -86,8 +95,10 @@ def create_upload_link(user, workspace_id: int, folder_id: int | None, space_kin
         {"user": user.id, "workspace": workspace_id, "folder": folder.id},
         salt=_LINK_SALT,
     )
+    base_url = settings.BASE_URL.rstrip("/")
     return {
-        "url": f"{settings.BASE_URL.rstrip('/')}{reverse('media-upload', args=[token])}",
+        "url": f"{base_url}{reverse('media-upload', args=[token])}",
+        "direct_url": f"{base_url}/api/v1/document-link/{token}/file",
         "expires_in": LINK_EXPIRES,
         "folder_id": folder.id,
         "space_kind": folder.space.kind,
@@ -177,6 +188,38 @@ def complete_link_upload(ticket: str) -> dict:
     )
 
 
+def save_link_file(token: str, upload: UploadedFile) -> dict:
+    """AI가 작업 공간에 만든 파일을 요청 한 번으로 저장하고 등록합니다."""
+    link = open_upload_link(token)
+    filename = _filename(upload.name or "")
+    size = upload.size or 0
+    if size == 0:
+        raise HttpError(400, "빈 파일은 저장할 수 없습니다.")
+    if size > MAX_ATTACHMENT_BYTES:
+        raise HttpError(400, "바로 올리기는 100MB까지입니다. 큰 파일은 업로드 링크로 올립니다.")
+    content_type = _content_type(upload.content_type or "", filename)
+    digest = hashlib.sha256()
+    for chunk in upload.chunks(_CHUNK_BYTES):
+        digest.update(chunk)
+    object_key = build_object_key(link.workspace_id, filename)
+    if isinstance(upload, TemporaryUploadedFile):
+        upload_from_path(upload.temporary_file_path(), object_key, content_type)
+    else:
+        upload.seek(0)
+        upload_bytes(upload.read(), object_key, content_type)
+    saved = _register(
+        link.user,
+        link.workspace_id,
+        link.folder,
+        object_key=object_key,
+        filename=filename,
+        content_type=content_type,
+        size=size,
+        content_hash=digest.hexdigest(),
+    )
+    return _with_location(saved, link.folder)
+
+
 def register_uploaded_file(user, workspace_id: int, data: dict) -> dict:
     """AI가 PUT을 빠뜨리고 등록하면 빈 문서가 남으므로, 저장소에 파일이 있는지 먼저 봅니다."""
     find_folder(user, workspace_id, int(data["folder_id"]), "")
@@ -249,12 +292,7 @@ def save_text(
         size=len(body),
         content_hash=hashlib.sha256(body).hexdigest(),
     )
-    return {
-        **saved,
-        "location": folder_label(folder),
-        "folder_id": folder.id,
-        "space_kind": folder.space.kind,
-    }
+    return _with_location(saved, folder)
 
 
 def _save_attachment(
@@ -306,7 +344,7 @@ def _download_attachment(url: str, deadline: float) -> tuple[str, int, str]:
         logger.warning("media attachment host rejected: %s", _host_of(url))
         raise HttpError(
             400,
-            "대화에 첨부한 파일만 저장할 수 있습니다. 다른 파일은 업로드 링크로 올립니다.",
+            "대화에 첨부했거나 대화에서 만든 파일만 저장할 수 있습니다. 다른 파일은 업로드 링크로 올립니다.",
         )
     digest = hashlib.sha256()
     size = 0
@@ -314,7 +352,7 @@ def _download_attachment(url: str, deadline: float) -> tuple[str, int, str]:
     try:
         with handle, httpx.stream("GET", url, timeout=20.0, follow_redirects=False) as response:
             if response.status_code != 200:
-                raise HttpError(502, "첨부 파일을 받지 못했습니다. 파일을 다시 첨부해 주세요.")
+                raise HttpError(502, "파일을 받지 못했습니다. 파일을 다시 첨부하거나 만들어 주세요.")
             for chunk in response.iter_bytes(_CHUNK_BYTES):
                 size += len(chunk)
                 if size > MAX_ATTACHMENT_BYTES:
@@ -327,7 +365,7 @@ def _download_attachment(url: str, deadline: float) -> tuple[str, int, str]:
             raise HttpError(400, "빈 파일은 저장할 수 없습니다.")
     except httpx.HTTPError:
         os.remove(handle.name)
-        raise HttpError(502, "첨부 파일을 받지 못했습니다. 파일을 다시 첨부해 주세요.") from None
+        raise HttpError(502, "파일을 받지 못했습니다. 파일을 다시 첨부하거나 만들어 주세요.") from None
     except Exception:
         os.remove(handle.name)
         raise
@@ -371,6 +409,15 @@ def _register(
     }
 
 
+def _with_location(saved: dict, folder: DocumentFolder) -> dict:
+    return {
+        **saved,
+        "location": folder_label(folder),
+        "folder_id": folder.id,
+        "space_kind": folder.space.kind,
+    }
+
+
 def load_link_token(token: str, salt: str, max_age: int) -> dict:
     try:
         return signing.loads(token, salt=salt, max_age=max_age)
@@ -394,7 +441,13 @@ def _filename(value: str) -> str:
 
 
 def _content_type(value: str, filename: str) -> str:
-    return clean_content_type(value or mimetypes.guess_type(filename)[0] or "")
+    """curl처럼 형식을 모른다고 보내면 확장자로 다시 정합니다."""
+    cleaned = clean_content_type(value)
+    if cleaned != _UNKNOWN_CONTENT_TYPE:
+        return cleaned
+    extension = os.path.splitext(filename)[1].lower()
+    known = {**TEXT_CONTENT_TYPES, **_OFFICE_CONTENT_TYPES}.get(extension)
+    return known or clean_content_type(mimetypes.guess_type(filename)[0] or "")
 
 
 def _fallback_name(index: int, mime_type: str) -> str:

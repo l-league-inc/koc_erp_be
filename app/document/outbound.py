@@ -108,6 +108,7 @@ class MailLogResponseSchema(Schema):
 
 class UploadLinkResponseSchema(Schema):
     url: str
+    direct_url: str
     expires_in: int
     folder_id: int
     space_kind: str
@@ -123,7 +124,7 @@ class SavedFileSchema(Schema):
     index_status: str
 
 
-class TextSaveResponseSchema(SavedFileSchema):
+class SavedFileLocationSchema(SavedFileSchema):
     location: str
     folder_id: int
     space_kind: str

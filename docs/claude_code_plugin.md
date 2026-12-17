@@ -4,7 +4,7 @@ title: Claude Code 플러그인
 
 # Claude Code 플러그인
 
-Claude Code에서 KOC ERP MCP(`/mcp`)를 쓰는 사내 플러그인입니다(현재 0.3.3). 도구 목록, 권한 원칙, 제한은 ChatGPT 커넥터와 같습니다. [workspace.md](workspace.md)의 MCP 절을 보세요.
+Claude Code에서 KOC ERP MCP(`/mcp`)를 쓰는 사내 플러그인입니다(현재 0.3.4). 도구 목록, 권한 원칙, 제한은 ChatGPT 커넥터와 같습니다. [workspace.md](workspace.md)의 MCP 절을 보세요.
 
 | 항목 | 값 |
 |------|----|
@@ -45,14 +45,21 @@ Claude Code에서 KOC ERP MCP(`/mcp`)를 쓰는 사내 플러그인입니다(현
 
 | 앱 | 사용자가 하는 일 | 도구 |
 |----|------------------|------|
-| ChatGPT | 대화에 파일을 첨부하고 "공유 문서함에 저장해줘" | `document_upload_attachment` (10개, 파일마다 100MB) |
+| ChatGPT | "보고서를 Word로 만들어서 공유 문서함에 저장해줘", 또는 파일을 첨부하고 "공유 문서함에 저장해줘" | `document_upload_attachment` (10개, 파일마다 100MB) |
 | 모두 | "방금 회의록을 회의록.md로 공유 문서함에 저장해줘" | `document_save_text` (txt·md·csv·tsv·json, 1MB) |
-| Claude Code | "이 폴더의 사진.png 미디어에 올려줘" | `document_upload` → `curl` → `document_register` (1GB) |
-| Claude Desktop, claude.ai, 큰 파일 | "미디어에 파일 올릴래" → 받은 링크를 열어 폴더를 고르고 파일을 끌어다 놓기 | `document_upload_link` (30분, 파일마다 1GB) |
+| Claude Desktop, claude.ai | "보고서를 Word로 만들어서 공유 문서함에 저장해줘" (아래 네트워크 설정 필요) | `document_upload_link`의 `direct_url`로 `curl` (파일마다 100MB) |
+| Claude Code | "이 폴더의 사진.png 미디어에 올려줘" | 위와 같음. 100MB를 넘으면 `document_upload` → `curl` → `document_register` (1GB) |
+| 바로 저장이 안 될 때, 큰 파일 | "미디어에 파일 올릴래" → 받은 링크를 열어 폴더를 고르고 파일을 끌어다 놓기 | `document_upload_link`의 `url` (30분, 파일마다 1GB) |
 
 받기는 모두 같습니다. "○○ 파일 받아줘"라고 하면 `document_download`의 링크를 보여 줍니다. 링크는 30분 뒤 만료됩니다.
 
-ChatGPT는 도구 목록을 저장해 두므로, 서버를 배포한 뒤 커넥터 설정에서 도구를 새로고침해야 새 도구가 보입니다. Claude 플러그인은 0.3.3으로 올려야 `media` 스킬이 들어옵니다. 계약은 [document_frontend.md](document_frontend.md)의 MCP 절에 있습니다.
+ChatGPT는 도구 목록을 저장해 두므로, 서버를 배포한 뒤 커넥터 설정에서 도구를 새로고침해야 새 도구가 보입니다. Claude 플러그인은 0.3.4로 올려야 바로 저장하는 `media` 스킬이 들어옵니다. 계약은 [document_frontend.md](document_frontend.md)의 MCP 절에 있습니다.
+
+### Claude가 만든 파일을 바로 저장하려면 (관리자, 한 번)
+
+claude.ai와 Desktop은 파일을 Anthropic의 작업 공간에서 만들고, 이 공간은 기본으로 외부 주소에 접속하지 못합니다. Team·Enterprise는 Owner가 **Organization settings → Capabilities**에서 코드 실행과 파일 만들기를 켜고, 네트워크를 **package managers and specific domains**로 바꾼 뒤 `kocerpbe-main.up.railway.app`을 추가합니다. 설정하지 않으면 Claude가 업로드 페이지 링크를 대신 보여 줍니다.
+
+**All domains**는 쓰지 않습니다. 대화 내용이 다른 서버로 새어 나갈 수 있습니다. API 주소가 바뀌면 이 도메인도 바꿉니다.
 
 ## Claude Desktop · claude.ai
 

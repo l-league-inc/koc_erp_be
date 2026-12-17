@@ -270,9 +270,11 @@ TOOLS: tuple[ToolDef, ...] = (
         "write",
         file_param="files",
         note=(
-            "ChatGPT 대화에 첨부 파일이 있고 저장해 달라고 하면 업로드 링크를 만들지 말고 이 도구를 먼저 부릅니다. "
-            "files에 첨부 파일을 넣으면 사용자가 더 할 일 없이 저장됩니다. files는 ChatGPT가 채우며 주소를 지어내지 않습니다. "
-            "Claude에서는 첨부가 전달되지 않아 쓸 수 없습니다. 글로 된 파일은 document_save_text, 그 밖에는 document_upload_link를 씁니다. "
+            "ChatGPT 대화의 파일을 저장해 달라고 하면 업로드 링크를 만들지 말고 이 도구를 먼저 부릅니다. "
+            "사용자가 첨부한 파일과 ChatGPT가 이 대화에서 만든 파일(Word, Excel, PowerPoint, PDF, 이미지)을 모두 저장합니다. "
+            "files에 그 파일을 넣으면 사용자가 내려받았다 다시 올릴 필요가 없습니다. 만든 파일은 /mnt/data에 저장한 파일을 넣고, "
+            "문서를 글로만 썼다면 요청한 형식의 파일을 먼저 만듭니다. 주소를 지어내지 않습니다. "
+            "Claude에서는 파일이 전달되지 않아 쓸 수 없습니다. 글로 된 파일은 document_save_text, 그 밖에는 document_upload_link를 씁니다. "
             "공유(전 직원이 봄)인지 개인인지 말하지 않았으면 먼저 묻습니다. "
             "failed가 있으면 이유를 그대로 전하고 document_upload_link를 안내합니다."
         ),
@@ -285,7 +287,8 @@ TOOLS: tuple[ToolDef, ...] = (
         note=(
             "대화에서 쓴 글이나 내용을 전부 알고 있는 텍스트 파일을 링크 없이 바로 저장합니다. 회의록, 메모, 표(csv)에 씁니다. "
             "content에는 줄이거나 고치지 않은 전체 내용을 넣습니다. 첨부 파일의 일부만 읽었다면 쓰지 않습니다. "
-            "사진, PDF, Word, Excel 파일은 이 도구로 만들 수 없습니다. "
+            "사진, PDF, Word, Excel 파일은 이 도구로 만들 수 없습니다. 그런 파일은 ChatGPT에서는 document_upload_attachment, "
+            "Claude에서는 document_upload_link의 direct_url로 저장합니다. "
             "공유(전 직원이 봄)인지 개인인지 말하지 않았으면 먼저 묻습니다."
         ),
     ),
@@ -295,10 +298,13 @@ TOOLS: tuple[ToolDef, ...] = (
         _DOC + "/upload-link",
         "write",
         note=(
-            "바로 저장할 수 없을 때만 쓰는 대안입니다. ChatGPT 대화에 첨부 파일이 있으면 document_upload_attachment를, "
+            "ChatGPT에서는 바로 저장할 수 없을 때만 씁니다. 대화에 있는 파일은 document_upload_attachment를, "
             "글로 된 파일이면 document_save_text를 먼저 부릅니다. "
-            "파일이 대화에 없거나, 100MB를 넘거나, 바로 저장이 실패했거나, Claude에서 사진·PDF 같은 파일을 올릴 때 씁니다. "
-            "url을 마크다운 링크로 보여 주고 location(저장 위치)과 30분 제한을 알려 줍니다. 폴더는 페이지에서 바꿀 수 있습니다. "
+            "Claude가 만들었거나 작업 공간에서 읽을 수 있는 파일은 명령을 실행해 바로 저장합니다: "
+            "curl --fail-with-body -F 'file=@<파일>' '<direct_url>'. 파일마다 100MB까지이고 한 번에 하나씩 보냅니다. "
+            "성공하면 응답의 original_filename과 location을 알려 주고 링크는 보여 주지 않습니다. "
+            "명령을 실행할 수 없거나 네트워크가 막혔거나 100MB를 넘으면 url을 마크다운 링크로 보여 주고 location(저장 위치)과 30분 제한을 알려 줍니다. "
+            "시간 초과로 끝났으면 다시 보내기 전에 document_files로 저장됐는지 확인합니다. 폴더는 페이지에서 바꿀 수 있습니다. "
             "공유(전 직원이 봄)인지 개인인지 말하지 않았으면 먼저 묻습니다. "
             "올렸다고 하면 document_files로 확인하고, 없으면 폴더를 바꿨을 수 있으니 document_search로 파일 이름을 찾습니다. 링크가 있으면 누구나 그 문서함에 올리고 폴더 이름을 볼 수 있으니 본인에게만 보여 줍니다."
         ),
@@ -309,7 +315,7 @@ TOOLS: tuple[ToolDef, ...] = (
         _DOC + "/upload",
         "write",
         note=(
-            "Claude Code처럼 사용자 컴퓨터의 파일을 읽고 명령을 실행할 수 있을 때만 씁니다. 그 밖에는 document_upload_link입니다. "
+            "Claude Code처럼 사용자 컴퓨터의 파일을 읽고 명령을 실행할 수 있고 파일이 100MB를 넘을 때만 씁니다. 그 밖에는 document_upload_link입니다. "
             "순서: 이 도구로 upload_url을 받고, curl --fail -T <파일> -H 'Content-Type: <응답의 content_type>' '<upload_url>'로 올린 뒤, "
             "document_register로 등록합니다. 등록하지 않으면 미디어에 나타나지 않습니다. size는 실제 바이트 수입니다."
         ),

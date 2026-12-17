@@ -151,6 +151,7 @@ class McpEndToEndTests(TransactionTestCase):
         self.assertTrue(ok, link)
         self.assertEqual(link["location"], "공유 문서함")
         self.assertIn("/media/upload/", link["url"])
+        self.assertTrue(link["direct_url"].endswith("/file"))
 
         # 최상위 files가 API까지 가고, 허용하지 않은 주소는 서버가 열지 않습니다.
         ok, saved = await self._call(

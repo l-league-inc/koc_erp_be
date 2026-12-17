@@ -1,5 +1,5 @@
 from asgiref.sync import sync_to_async
-from ninja import Router
+from ninja import File, Router, UploadedFile
 from ninja.errors import HttpError
 
 from api.security import jwt_auth
@@ -29,11 +29,11 @@ from document.outbound import (
     LinkFolderResponseSchema,
     LinkTicketResponseSchema,
     MailLogResponseSchema,
+    SavedFileLocationSchema,
     SavedFileSchema,
     SearchHitSchema,
     SpaceResponseSchema,
     SyncCursorResponseSchema,
-    TextSaveResponseSchema,
     UploadLinkResponseSchema,
     UploadResponseSchema,
 )
@@ -44,6 +44,7 @@ from document.uploads import (
     create_upload_link,
     register_uploaded_file,
     save_attachments,
+    save_link_file,
     save_text,
 )
 from document.utils import (
@@ -386,10 +387,11 @@ async def create_file_api(request, workspace_id: int, payload: FileCreateSchema)
 
 @router.post(
     "/{workspace_id}/upload-link",
-    summary="[C] 업로드 링크 생성(바로 저장할 수 없을 때)",
+    summary="[C] 업로드 주소 만들기(Claude가 만든 파일, 브라우저 업로드)",
     description=(
-        "브라우저에서 파일을 끌어다 놓아 올리는 링크를 만듭니다. 로그인 없이 열리고 30분 동안 올리기만 됩니다. 페이지에서 같은 문서함의 다른 폴더를 고를 수 있습니다. "
-        "여러 파일을 올릴 수 있고 파일마다 1GB까지입니다. 같은 이름이 있으면 덮어쓰지 않고 번호를 붙입니다."
+        "로그인 없이 30분 동안 올리기만 되는 주소 두 개를 만듭니다. direct_url은 파일을 multipart로 보내면 바로 저장되는 주소이고 파일마다 100MB까지입니다. "
+        "url은 브라우저에서 파일을 끌어다 놓는 페이지이고 파일마다 1GB까지입니다. 페이지에서 같은 문서함의 다른 폴더를 고를 수 있습니다. "
+        "둘 다 여러 파일을 올릴 수 있고, 같은 이름이 있으면 덮어쓰지 않고 번호를 붙입니다."
     ),
     response=UploadLinkResponseSchema,
     auth=jwt_auth,
@@ -402,9 +404,9 @@ async def create_upload_link_api(request, workspace_id: int, payload: UploadTarg
 
 @router.post(
     "/{workspace_id}/attachment",
-    summary="[C] 대화 첨부 파일 바로 저장",
+    summary="[C] ChatGPT 대화 파일 바로 저장(첨부한 파일, ChatGPT가 만든 파일)",
     description=(
-        "ChatGPT 대화에 첨부한 파일을 문서함에 저장합니다. 한 번에 10개, 파일마다 100MB까지입니다. "
+        "ChatGPT 대화에 첨부했거나 ChatGPT가 만든 파일을 문서함에 저장합니다. 한 번에 10개, 파일마다 100MB까지입니다. "
         "저장한 파일은 saved, 실패한 파일과 이유는 failed입니다. 같은 이름이 있으면 덮어쓰지 않고 번호를 붙입니다."
     ),
     response=AttachmentSaveResponseSchema,
@@ -424,7 +426,7 @@ async def save_attachment_api(request, workspace_id: int, payload: AttachmentSav
         "글로 된 내용을 txt, md, csv, tsv, json 파일로 문서함에 저장합니다. 1MB까지입니다. "
         "같은 이름이 있으면 덮어쓰지 않고 번호를 붙입니다."
     ),
-    response={201: TextSaveResponseSchema},
+    response={201: SavedFileLocationSchema},
     auth=jwt_auth,
 )
 async def save_text_api(request, workspace_id: int, payload: TextSaveSchema):
@@ -460,6 +462,20 @@ async def create_link_ticket_api(request, token: str, payload: LinkTicketSchema)
     return await sync_to_async(create_link_ticket)(
         token, payload.file_name, payload.content_type, payload.size, payload.folder_id
     )
+
+
+@link_router.post(
+    "/{token}/file",
+    summary="[C] 업로드 링크 파일 바로 저장",
+    description=(
+        "multipart의 file 하나를 링크에 정해진 폴더에 저장하고 등록합니다. 100MB까지입니다. "
+        "로그인 대신 링크의 서명을 확인합니다. 같은 이름이 있으면 덮어쓰지 않고 번호를 붙입니다."
+    ),
+    response={201: SavedFileLocationSchema},
+    auth=None,
+)
+async def save_link_file_api(request, token: str, file: UploadedFile = File(...)):
+    return 201, await sync_to_async(save_link_file)(token, file)
 
 
 @link_router.get(

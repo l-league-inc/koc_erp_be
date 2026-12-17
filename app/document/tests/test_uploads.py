@@ -9,7 +9,8 @@ from asgiref.sync import sync_to_async
 from botocore.exceptions import ClientError
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.test import SimpleTestCase, TestCase
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import SimpleTestCase, TestCase, override_settings
 from ninja.errors import HttpError
 
 from document import uploads
@@ -300,6 +301,55 @@ class MediaUploadTests(TestCase):
     async def test_broken_download_link_shows_page(self):
         broken = await self.async_client.get("/media/download/nope")
         self.assertContains(broken, "링크가 올바르지 않습니다", status_code=400)
+
+    # 링크로 바로 올리기
+
+    async def _send_file(self, link: dict, name: str, content: bytes):
+        path = link["direct_url"].removeprefix(settings.BASE_URL)
+        return await self.async_client.post(
+            path, {"file": SimpleUploadedFile(name, content, "application/octet-stream")}
+        )
+
+    async def test_direct_url_saves_generated_file_in_one_request(self):
+        link = await sync_to_async(self._link)()
+        self.assertTrue(link["direct_url"].startswith(f"{settings.BASE_URL}/api/v1/document-link/"))
+        response = await self._send_file(link, "견적 보고서.docx", b"docx-bytes")
+        self.assertEqual(response.status_code, 201, response.content)
+        saved = response.json()
+        self.assertEqual(saved["original_filename"], "견적 보고서.docx")
+        self.assertEqual(saved["location"], "공유 문서함")
+        self.assertIn("wordprocessingml", saved["content_type"])
+        self.assertEqual(self.s3.put_object.call_args.kwargs["Body"], b"docx-bytes")
+        file = await DocumentFile.objects.aget(id=saved["id"])
+        self.assertEqual((file.size, file.uploaded_by_id), (10, self.member.id))
+        self.assertEqual(file.content_hash, hashlib.sha256(b"docx-bytes").hexdigest())
+
+        again = await self._send_file(link, "견적 보고서.docx", b"v2")
+        self.assertEqual(again.json()["original_filename"], "견적 보고서 (2).docx")
+
+    @override_settings(FILE_UPLOAD_MAX_MEMORY_SIZE=1)
+    async def test_direct_url_streams_large_file_from_disk(self):
+        link = await sync_to_async(self._link)()
+        response = await self._send_file(link, "자료.xlsx", b"xlsx-bytes")
+        self.assertEqual(response.status_code, 201, response.content)
+        self.s3.upload_file.assert_called_once()
+        self.s3.put_object.assert_not_called()
+
+    async def test_direct_url_rejects_empty_large_and_lost_access(self):
+        link = await sync_to_async(self._link)()
+        empty = await self._send_file(link, "a.pdf", b"")
+        self.assertEqual(empty.status_code, 400, empty.content)
+        with patch.object(uploads, "MAX_ATTACHMENT_BYTES", 3):
+            large = await self._send_file(link, "a.pdf", b"1234")
+        self.assertEqual(large.status_code, 400)
+        self.assertIn("100MB", large.json()["detail"])
+        broken = await self._send_file({"direct_url": "/api/v1/document-link/nope/file"}, "a.pdf", b"1")
+        self.assertEqual(broken.status_code, 400)
+        await WorkspaceMember.objects.filter(user=self.member).adelete()
+        removed = await self._send_file(link, "a.pdf", b"1")
+        self.assertEqual(removed.status_code, 403)
+        self.assertEqual(await DocumentFile.objects.acount(), 0)
+        self.s3.put_object.assert_not_called()
 
     # 대화 첨부
 

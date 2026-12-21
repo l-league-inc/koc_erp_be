@@ -11,7 +11,7 @@ from ninja.testing import TestAsyncClient
 from approval.service import request_trip
 from attendance.api import router
 from user.utils import get_access_token
-from workspace.models import Database, Record, RecordActivity, Workspace, WorkspaceMember
+from workspace.models import Database, Property, Record, RecordActivity, Workspace, WorkspaceMember
 from workspace.pages import seed_koc_pages
 from workspace.utils import (
     MCP_CLIENT_HEADER,
@@ -86,6 +86,14 @@ class TripReturnFixture(TestCase):
 
     def _trip_values(self, record_id: int) -> dict:
         return export_values(Record.objects.get(id=record_id))
+
+    def _drop_return_column(self) -> None:
+        """시드를 다시 돌리지 않은 기존 워크스페이스처럼 출장 표에서 복귀시각 칸을 없앱니다."""
+        for prop in Property.all_objects.filter(database=self.db("trip"), slug="returned_at"):
+            prop.hard_delete()
+
+    def _return_column(self) -> Property | None:
+        return Property.objects.filter(database=self.db("trip"), slug="returned_at").first()
 
     async def _post(self, path: str, at: datetime, *, mcp: bool = False):
         with patch("attendance.service.timezone.now", return_value=at):
@@ -188,6 +196,40 @@ class TripReturnApiTests(TripReturnFixture):
         self.assertEqual(last.source, MCP)
         values = await sync_to_async(self._trip_values)(trip_id)
         self.assertEqual(values["approval_status"], "대기")
+
+
+class TripReturnColumnTests(TripReturnFixture):
+    """시드 명령 없이 배포한 워크스페이스에도 복귀시각 칸이 생기는지 봅니다."""
+
+    async def test_trip_return_adds_the_column_when_the_trip_table_has_none(self):
+        trip_id = await sync_to_async(self._trip)(TODAY)
+        await sync_to_async(self._drop_return_column)()
+
+        today = await self._today(MORNING)
+        self.assertEqual(today.status_code, 200, today.json())
+        self.assertEqual(today.json()["trip"]["record_id"], trip_id)
+        self.assertIsNone(today.json()["trip"]["returned_at"])
+        self.assertIsNone(await sync_to_async(self._return_column)())
+
+        await self._post("/clock-in", MORNING)
+        back = await self._post("/trip-return", BACK)
+
+        self.assertEqual(back.status_code, 200, back.json())
+        self.assertEqual(back.json()["trip"]["returned_at"], "2026-12-21T15:30:00")
+        column = await sync_to_async(self._return_column)()
+        self.assertIsNotNone(column)
+        self.assertEqual(column.name, "복귀시각")
+        self.assertEqual(column.type, Property.Type.DATE)
+        values = await sync_to_async(self._trip_values)(trip_id)
+        self.assertTrue(str(values["returned_at"]).startswith("2026-12-21T15:30:00"))
+
+    def test_first_trip_save_adds_the_column(self):
+        self._drop_return_column()
+        self.assertIsNone(self._return_column())
+
+        self._trip(TODAY, status="대기")
+
+        self.assertIsNotNone(self._return_column())
 
 
 class TripReturnGuardTests(TripReturnFixture):

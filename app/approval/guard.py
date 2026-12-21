@@ -5,6 +5,8 @@
 - 멤버(또는 사람이 아닌 경로): 본인 신청만 쓸 수 있습니다. 승인상태는 늘 대기가 되고,
   승인자는 바꿀 수 없으며, 승인된 신청은 고치거나 지울 수 없습니다.
 - 관리자·소유자(사용자 화면): 승인·반려를 포함해 무엇이든 고칠 수 있습니다.
+- 출장 복귀시각은 출장 복귀 처리(attendance.service.return_from_trip)만 지금 시각으로 넣습니다.
+  멤버와 MCP·에이전트 저장은 이 칸을 바꿀 수 없고, 관리자는 사용자 화면에서 고칠 수 있습니다.
 """
 
 from dataclasses import dataclass, field
@@ -19,7 +21,7 @@ from approval.reasons import (
     reject_member_reason_write,
     with_reason,
 )
-from attendance.guard import _employee_ids, _is_manager, _self_employee_id
+from attendance.guard import _clock_changed, _employee_ids, _is_manager, _self_employee_id
 from leave.balance import APPROVED, REJECTED, WAITING, ensure_property
 from leave.guard import STATUS_OPTIONS, _add_options, _option, _safe_ids, _self_id
 from workspace.models import Database, Property, PropertyValue, Record, RecordActivity, WorkspaceMember
@@ -27,6 +29,8 @@ from workspace.models import Database, Property, PropertyValue, Record, RecordAc
 EXPENSE_SLUG = "expense_request"
 PURCHASE_SLUG = "purchase_request"
 TRIP_SLUG = "trip"
+RETURNED_AT_SLUG = "returned_at"
+RETURNED_AT_NAME = "복귀시각"
 APPROVAL_LABELS: dict[str, str] = {
     EXPENSE_SLUG: "지출 신청",
     PURCHASE_SLUG: "구매 요청",
@@ -56,9 +60,11 @@ class ApprovalState:
 
 
 def ensure_approval_properties(database: Database) -> None:
-    """승인상태 선택지(대기/승인/반려), 반려사유, 승인자 열이 없으면 붙입니다."""
+    """승인상태 선택지(대기/승인/반려), 반려사유, 승인자 열이 없으면 붙입니다. 출장에는 복귀시각도 붙입니다."""
     if database.slug not in APPROVAL_SLUGS:
         return
+    if database.slug == TRIP_SLUG:
+        ensure_property(database, RETURNED_AT_SLUG, RETURNED_AT_NAME, Property.Type.DATE, {})
     status = ensure_property(
         database,
         "approval_status",
@@ -88,12 +94,14 @@ def guard_approval_write(
     *,
     source: str = "",
     decision: bool = False,
+    clock: bool = False,
 ) -> None:
     """신청 레코드에 들어갈 신청자·승인상태·승인자를 확인하고 맞춥니다.
 
     decision=True는 관리자 확인을 마친 전용 결정 서비스(승인·반려)만 넘깁니다.
+    clock=True는 본인 확인을 마친 출장 복귀 처리만 넘깁니다. 승인된 출장에도 복귀시각을 넣습니다.
     """
-    if database.slug not in APPROVAL_SLUGS or values is None:
+    if database.slug not in APPROVAL_SLUGS or values is None or clock:
         return
     ensure_approval_properties(database)
     stored = _stored_state(record)
@@ -106,6 +114,7 @@ def guard_approval_write(
         _manager_write(user, database, record, values, stored, incoming)
     else:
         reject_member_reason_write(record, values)
+        _reject_member_return_write(database, record, values)
         _member_write(user, database, record, values, stored, incoming)
 
 
@@ -127,9 +136,16 @@ def reset_approval_copy(database: Database, values: dict[str, Any]) -> None:
     """신청을 복제하면 승인 상태·승인자·반려 사유는 가져오지 않고 새 신청으로 둡니다."""
     if database.slug not in APPROVAL_SLUGS:
         return
-    for slug in ("approval_status", "approver", REJECT_REASON_SLUG):
+    for slug in ("approval_status", "approver", REJECT_REASON_SLUG, RETURNED_AT_SLUG):
         if slug in values:
             values[slug] = None
+
+
+def _reject_member_return_write(database: Database, record: Record | None, values: dict[str, Any]) -> None:
+    if database.slug != TRIP_SLUG or RETURNED_AT_SLUG not in values:
+        return
+    if _clock_changed(record, RETURNED_AT_SLUG, values[RETURNED_AT_SLUG]):
+        raise HttpError(403, "출장 복귀 시각은 직접 수정할 수 없습니다. 출장 복귀 버튼을 쓰세요.")
 
 
 def _member_write(

@@ -1968,6 +1968,7 @@ def update_record(
 
     manager_decision=True는 관리자 확인을 마친 전용 결정 서비스(휴가·야근·결재 승인·반려)만 넘깁니다.
     이때는 MCP에서 불러도 guard가 관리자 규칙을 씁니다. 일반 저장은 늘 False입니다.
+    clock=True는 서버가 지금 시각을 찍는 출근·퇴근·출장 복귀 처리만 넘깁니다.
     """
     from attendance.guard import guard_attendance_write
     from employee.employment import apply_employment_change, check_employment_write
@@ -2008,7 +2009,13 @@ def update_record(
             user, record.database, values, record, source=source, decision=manager_decision
         )
         guard_approval_write(
-            user, record.database, values, record, source=source, decision=manager_decision
+            user,
+            record.database,
+            values,
+            record,
+            source=source,
+            decision=manager_decision,
+            clock=clock,
         )
         employment = check_employment_write(user, record.database, values, record)
         apply_values(record, values)

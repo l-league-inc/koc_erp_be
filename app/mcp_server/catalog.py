@@ -163,6 +163,17 @@ TOOLS: tuple[ToolDef, ...] = (
         note="본인 퇴근을 지금 시각으로 기록합니다. 시각을 지정하거나 다른 사람 대신 찍을 수 없습니다.",
     ),
     ToolDef(
+        "trip_return",
+        "POST",
+        "/api/v1/attendance/trip-return",
+        "write",
+        note=(
+            "본인 오늘 출장의 복귀시각을 지금 시각으로 기록합니다. 퇴근은 찍지 않아 근무 중 상태가 유지됩니다. "
+            "출근한 뒤 퇴근 전에만 되고, 시각을 지정하거나 다른 사람 대신 찍을 수 없습니다. "
+            "오늘 출장이 있는지는 attendance_today의 trip으로 봅니다."
+        ),
+    ),
+    ToolDef(
         "overtime_request",
         "POST",
         "/api/v1/attendance/overtime",

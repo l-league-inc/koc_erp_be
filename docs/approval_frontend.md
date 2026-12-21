@@ -24,6 +24,7 @@ audience: frontend
 - `trip` 데이터베이스에 `승인상태`(`approval_status`: 대기/승인/반려)와 `승인자`(`approver`) 칸이 생깁니다. 시드를 다시 돌리거나 첫 저장 때 자동으로 붙습니다.
 - 신청자 칸은 예전처럼 `applicant`입니다.
 - 대시보드 `forms`에 출장 대기 건이 더해지고 `breakdown.trip`이 생깁니다([dashboard_frontend.md](dashboard_frontend.md)).
+- `복귀시각`(`returned_at`) 칸이 생깁니다. 값은 근태 화면의 출장 복귀 버튼(`POST /api/v1/attendance/trip-return`)만 넣습니다. 승인된 출장에도 들어가고 승인상태는 바꾸지 않습니다. 멤버는 표에서 고칠 수 없고 관리자는 고칠 수 있습니다. 자세한 내용은 [attendance_frontend.md](attendance_frontend.md#출장-복귀)를 보세요.
 
 ## 신청 API
 

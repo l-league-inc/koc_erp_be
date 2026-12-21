@@ -173,6 +173,7 @@ PAGES: tuple[dict[str, Any], ...] = (
             ),
             col("승인자", "approver", Property.Type.RELATION, relation="employees"),
             col("반려사유", "reject_reason", Property.Type.TEXT),
+            col("복귀시각", "returned_at", Property.Type.DATE),
         ),
     },
     {

@@ -52,6 +52,22 @@ async def clock_out_api(request, payload: AttendanceActionSchema):
 
 
 @router.post(
+    "/trip-return",
+    summary="[C] 출장 복귀",
+    description=(
+        "오늘 진행 중인 본인 출장의 복귀시각에 지금 시각을 넣습니다. 시각은 받지 않습니다. "
+        "퇴근시각은 건드리지 않아 근무 중 상태가 유지됩니다. 출근한 뒤 퇴근 전에만 됩니다."
+    ),
+    response=AttendanceStatusSchema,
+    auth=jwt_auth,
+)
+async def trip_return_api(request, payload: AttendanceActionSchema):
+    return await sync_to_async(service.return_from_trip)(
+        request.auth, payload.workspace_id, activity_source(request)
+    )
+
+
+@router.post(
     "/overtime",
     summary="[C] 야근 신청",
     description="오늘 출근 행에 야근 시간(분)을 신청합니다. 상태는 대기이며 관리자 승인 전에는 반영되지 않습니다.",

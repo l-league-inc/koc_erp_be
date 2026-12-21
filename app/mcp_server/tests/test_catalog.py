@@ -40,6 +40,7 @@ EXPECTED_TOOLS = {
     "attendance_today",
     "attendance_clock_in",
     "attendance_clock_out",
+    "trip_return",
     "overtime_request",
     "leave_balance",
     "leave_balances",
@@ -255,7 +256,7 @@ class CatalogTests(SimpleTestCase):
         self.assertIn("trip", body["properties"]["kind"]["enum"])
 
     def test_request_tools_are_own_writes(self):
-        for name in ("attendance_clock_in", "attendance_clock_out", "trip_request", "expense_request", "purchase_request", "leave_request"):
+        for name in ("attendance_clock_in", "attendance_clock_out", "trip_return", "trip_request", "expense_request", "purchase_request", "leave_request"):
             spec = self.by_name[name]
             safety = tool_safety(spec.method, spec.path)
             self.assertFalse(safety["read_only"], name)

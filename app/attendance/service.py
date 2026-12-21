@@ -7,9 +7,11 @@ from django.utils import timezone
 from ninja.errors import HttpError
 
 from assistant.agent import find_self_employee
-from workspace.models import RecordActivity
+from workspace.models import Record, RecordActivity
+from approval.guard import RETURNED_AT_SLUG, ensure_approval_properties
 from approval.reasons import OVERTIME_REJECT_REASON_SLUG, decision_values
 from attendance.guard import ensure_overtime_properties
+from attendance.trip import today_trip, trip_database, trip_summary
 from workspace.models import WorkspaceMember
 from workspace.page_access import unrestricted
 from workspace.utils import (
@@ -29,9 +31,9 @@ _REQUIRED_SLUGS = frozenset({"employee", "work_date", "check_in", "check_out"})
 def today_status(user, workspace_id: int) -> dict[str, Any]:
     _attendance(user, workspace_id)
     employee = _employee(user, workspace_id)
-    moment = _moment()
-    row = _today_row(user, workspace_id, int(employee["id"]), moment.date().isoformat())
-    return _status(employee, row, moment.date().isoformat())
+    today = _moment().date().isoformat()
+    row = _today_row(user, workspace_id, int(employee["id"]), today)
+    return _status(employee, row, today, _own_trip(workspace_id, employee, today))
 
 
 @unrestricted()
@@ -58,7 +60,7 @@ def clock_in(user, workspace_id: int, source: str = RecordActivity.Source.USER) 
                 source,
                 clock=True,
             )
-            return _status(employee, saved, today)
+            return _status(employee, saved, today, _own_trip(workspace_id, employee, today))
         if _clock_text((row.get("values") or {}).get("check_in")):
             raise HttpError(409, "오늘 출근은 이미 있습니다.")
         saved = update_record(
@@ -68,7 +70,7 @@ def clock_in(user, workspace_id: int, source: str = RecordActivity.Source.USER) 
             source,
             clock=True,
         )
-    return _status(employee, saved, today)
+    return _status(employee, saved, today, _own_trip(workspace_id, employee, today))
 
 
 @unrestricted()
@@ -92,7 +94,46 @@ def clock_out(user, workspace_id: int, source: str = RecordActivity.Source.USER)
             source,
             clock=True,
         )
-    return _status(employee, saved, today)
+    return _status(employee, saved, today, _own_trip(workspace_id, employee, today))
+
+
+@unrestricted()
+def return_from_trip(user, workspace_id: int, source: str = RecordActivity.Source.USER) -> dict[str, Any]:
+    """오늘 출장 중인 본인이 복귀한 시각을 지금으로 남깁니다.
+
+    출장 행의 복귀시각에만 쓰고 근무 기록의 퇴근시각은 건드리지 않으므로 근무 중(in) 상태가 그대로입니다.
+    출근한 뒤, 퇴근하기 전에만 됩니다. 반려되지 않은(대기·승인) 출장이면 기간 중 어느 날이든 한 번 남깁니다.
+    """
+    _attendance(user, workspace_id)
+    employee = _employee(user, workspace_id)
+    database = trip_database(workspace_id)
+    if database is None:
+        raise HttpError(400, "출장 데이터베이스가 없습니다.")
+    moment = _moment()
+    today = moment.date().isoformat()
+    with transaction.atomic():
+        row = _today_row(user, workspace_id, int(employee["id"]), today)
+        values = (row or {}).get("values") or {}
+        if row is None or not _clock_text(values.get("check_in")):
+            raise HttpError(400, "출근 기록이 없습니다.")
+        if _clock_text(values.get("check_out")):
+            raise HttpError(409, "오늘 퇴근은 이미 있습니다.")
+        trip = today_trip(database, int(employee["id"]), today)
+        if trip is None:
+            raise HttpError(400, "오늘 진행 중인 출장 신청이 없습니다.")
+        locked = Record.objects.select_for_update().get(id=trip["record_id"])
+        current = trip_summary(locked)
+        if current is not None and current["returned_at"]:
+            raise HttpError(409, "출장 복귀는 이미 기록했습니다.")
+        ensure_approval_properties(database)
+        update_record(
+            user,
+            locked.id,
+            {"values": {RETURNED_AT_SLUG: moment.isoformat()}},
+            source,
+            clock=True,
+        )
+    return _status(employee, row, today, trip_summary(locked))
 
 
 @unrestricted()
@@ -121,7 +162,7 @@ def request_overtime(
             {"values": {"overtime_minutes": minutes, "overtime_reason": reason}},
             source,
         )
-    return _status(employee, saved, today)
+    return _status(employee, saved, today, _own_trip(workspace_id, employee, today))
 
 
 @unrestricted()
@@ -247,7 +288,17 @@ def _date_text(raw: Any) -> str | None:
     return text[:10]
 
 
-def _status(employee: dict[str, Any], record: dict[str, Any] | None, today: str) -> dict[str, Any]:
+def _own_trip(workspace_id: int, employee: dict[str, Any], today: str) -> dict[str, Any] | None:
+    return today_trip(trip_database(workspace_id), int(employee["id"]), today)
+
+
+def _status(
+    employee: dict[str, Any],
+    record: dict[str, Any] | None,
+    today: str,
+    trip: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """근태 응답입니다. trip은 본인 오늘 출장이며, 야근 결정처럼 다른 사람 기록을 돌려줄 때는 None입니다."""
     values = record.get("values") if record else {}
     if not isinstance(values, dict):
         values = {}
@@ -272,6 +323,7 @@ def _status(employee: dict[str, Any], record: dict[str, Any] | None, today: str)
         "overtime_reject_reason": _reason_text(values.get(OVERTIME_REJECT_REASON_SLUG)),
         "employee_id": int(employee["id"]),
         "employee_title": str(employee["title"]),
+        "trip": trip,
     }
 
 

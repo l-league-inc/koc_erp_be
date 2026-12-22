@@ -124,3 +124,29 @@ class MailDigest(CommonModel):
 
     def __str__(self) -> str:
         return f"{self.workspace_id}:{self.last_message_id}"
+
+
+class MailUpload(CommonModel):
+    """메일에 붙이려고 PC에서 올린 파일입니다. 문서함에 넣지 않고 정해진 시간이 지나면 지웁니다."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="mail_uploads",
+        help_text="올린 사람. 이 사람의 메일에만 붙일 수 있습니다.",
+    )
+    upload_key = models.CharField(max_length=32, help_text="한 업로드 링크로 올린 파일을 묶는 값")
+    filename = models.CharField(max_length=255, help_text="메일에 붙을 파일 이름")
+    content_type = models.CharField(max_length=255, help_text="파일 형식")
+    size = models.PositiveBigIntegerField(help_text="바이트 수")
+    object_key = models.CharField(max_length=500, help_text="비공개 저장소 경로")
+    expires_at = models.DateTimeField(db_index=True, help_text="이 시각이 지나면 붙일 수 없고 지웁니다")
+
+    class Meta:
+        ordering = ["id"]
+        indexes = [
+            models.Index(fields=["user", "upload_key"], name="mail_upload_key_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.user_id}:{self.upload_key}:{self.filename}"

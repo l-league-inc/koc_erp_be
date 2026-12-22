@@ -70,8 +70,11 @@ class MailMessageDetailSchema(Schema):
 class MailAttachmentRefSchema(Schema):
     """서버가 이미 가진 파일을 가리킵니다."""
 
-    source: Literal["mail", "document"] = Field(
-        description="mail은 내 메일함에 있는 메일의 첨부, document는 회사 문서함 파일"
+    source: Literal["mail", "document", "upload"] = Field(
+        description=(
+            "mail은 내 메일함에 있는 메일의 첨부, document는 회사 문서함 파일, "
+            "upload는 메일 업로드 링크로 PC에서 올린 임시 파일(문서함에 저장되지 않음)"
+        )
     )
     uid: Optional[str] = Field(None, description="source가 mail일 때 메일 uid")
     folder: str = Field("INBOX", description="source가 mail일 때 메일 폴더")
@@ -80,6 +83,12 @@ class MailAttachmentRefSchema(Schema):
     )
     workspace_id: Optional[int] = Field(None, description="source가 document일 때 워크스페이스 id")
     file_id: Optional[int] = Field(None, description="source가 document일 때 문서 파일 id")
+    upload_key: Optional[str] = Field(
+        None, description="source가 upload일 때 업로드 링크의 upload_key. 그 링크로 올린 파일을 모두 붙입니다."
+    )
+    upload_id: Optional[int] = Field(
+        None, description="source가 upload일 때 파일 하나만 붙이려면 그 파일의 id(mail_uploads의 id)"
+    )
 
 
 class MailReplyTargetSchema(Schema):
@@ -116,7 +125,7 @@ class MailSendSchema(Schema):
     bcc: Optional[list[str]] = None
     attachments: list[MailAttachmentRefSchema] = Field(
         default_factory=list,
-        description="받은 메일의 첨부나 문서함 파일. 최대 20개, 합계 25MB",
+        description="받은 메일의 첨부, 문서함 파일, PC에서 올린 임시 파일. 최대 20개, 합계 25MB",
     )
     in_reply_to: Optional[MailReplyTargetSchema] = Field(
         None, description="답장이면 원본 메일. In-Reply-To와 References 머리글을 넣습니다."
@@ -131,3 +140,34 @@ class MailSendResponseSchema(Schema):
     subject: str
     attachments: list[MailSentAttachmentSchema] = []
     saved_to_sent: bool = Field(False, description="보낸편지함에 사본이 있으면 true")
+    sent_folder: str = Field("", description="사본을 넣은 보낸편지함 폴더 이름. 저장하지 못했으면 빈 문자열")
+    sent_error: str = Field("", description="보낸편지함에 저장하지 못한 이유. 저장했으면 빈 문자열")
+
+
+class MailFolderSchema(Schema):
+    name: str = Field(description="폴더 이름. 메일 목록의 folder로 그대로 넘깁니다")
+    role: str = Field(
+        description="inbox 받은편지함, sent 보낸편지함(발송 사본을 넣는 폴더), drafts, trash, junk, 그 밖은 빈 문자열"
+    )
+    selectable: bool = Field(description="false면 하위 폴더만 담는 폴더라 열 수 없습니다")
+    flags: list[str] = Field(description="서버가 준 표시(소문자). 예: sent, haschildren")
+
+
+class MailUploadLinkSchema(Schema):
+    upload_key: str = Field(description="발송 attachments에 {source: upload, upload_key}로 넣는 값")
+    url: str = Field(description="사용자가 브라우저로 열어 PC 파일을 고르는 주소")
+    direct_url: str = Field(description="multipart의 file 하나를 바로 보내는 주소. 파일마다 한 번씩 보냅니다")
+    expires_in: int = Field(description="링크로 올릴 수 있는 시간(초)")
+    keep_seconds: int = Field(description="올린 파일을 붙일 수 있는 시간(초). 지나면 지웁니다")
+    max_count: int = Field(description="한 링크로 올릴 수 있는 파일 수")
+    max_total_bytes: int = Field(description="한 링크로 올릴 수 있는 합계 바이트")
+
+
+class MailUploadSchema(Schema):
+    id: int = Field(description="발송 attachments의 upload_id로 이 파일만 붙일 수 있습니다")
+    upload_key: str
+    filename: str
+    content_type: str
+    size: int
+    created_at: datetime
+    expires_at: datetime = Field(description="이 시각이 지나면 붙일 수 없습니다")

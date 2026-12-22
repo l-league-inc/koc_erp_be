@@ -49,6 +49,8 @@ EXPECTED_TOOLS = {
     "leave_policy",
     "leave_grants",
     "trip_request",
+    "trip_cancel",
+    "trip_cancel_status",
     "expense_request",
     "purchase_request",
     "approval_pending",
@@ -74,7 +76,10 @@ EXPECTED_TOOLS = {
     "document_register",
     "mail_accounts",
     "mail_list",
+    "mail_folders",
     "mail_get",
+    "mail_upload_link",
+    "mail_uploads",
     "mail_send",
     "estimate_draft",
     "estimate_from_instruction",
@@ -198,10 +203,22 @@ class CatalogTests(SimpleTestCase):
     def test_mail_send_accepts_attachment_references(self):
         body = self.by_name["mail_send"].input_schema["properties"]["body"]
         item = body["properties"]["attachments"]["items"]
-        self.assertEqual(item["properties"]["source"]["enum"], ["mail", "document"])
+        self.assertEqual(item["properties"]["source"]["enum"], ["mail", "document", "upload"])
         self.assertIn("part_id", item["properties"])
         self.assertIn("file_id", item["properties"])
+        self.assertIn("upload_key", item["properties"])
         self.assertNotIn("attachments", body["required"])
+
+    def test_pc_files_go_through_a_temporary_mail_upload(self):
+        link = self.by_name["mail_upload_link"]
+        self.assertEqual((link.method, link.path), ("POST", "/api/v1/mail/upload-link"))
+        self.assertIn("direct_url", link.description)
+        self.assertIn("문서함에는 저장하지 않고", link.description)
+        self.assertTrue(tool_safety("GET", "/api/v1/mail/uploads")["read_only"])
+        self.assertIn("source upload", self.by_name["mail_send"].description)
+        self.assertIn("mail_upload_link", SERVER_INSTRUCTIONS)
+        # 로그인 없이 여는 링크 경로는 도구로 열지 않습니다.
+        self.assertFalse(any(path.startswith("/api/v1/mail-link") for _method, path in self.endpoints))
 
     def test_server_instructions_state_permission_rules(self):
         self.assertNotIn("메일을 보내지 않습니다", SERVER_INSTRUCTIONS)
@@ -254,9 +271,19 @@ class CatalogTests(SimpleTestCase):
         self.assertEqual(set(body["required"]), {"workspace_id", "kind", "record_id", "decision"})
         self.assertEqual(body["properties"]["decision"]["enum"], ["승인", "반려"])
         self.assertIn("trip", body["properties"]["kind"]["enum"])
+        self.assertIn("trip_cancel", body["properties"]["kind"]["enum"])
+
+    def test_trip_cancel_tools(self):
+        cancel = self.by_name["trip_cancel"]
+        self.assertEqual((cancel.method, cancel.path), ("POST", "/api/v1/approval/trip/{record_id}/cancel"))
+        self.assertIn("record_id", cancel.input_schema["properties"]["path_params"]["properties"])
+        self.assertIn("사용자에게 확인", cancel.description)
+        status = self.by_name["trip_cancel_status"]
+        self.assertTrue(tool_safety(status.method, status.path)["read_only"])
+        self.assertIn("trip_cancel", SERVER_INSTRUCTIONS)
 
     def test_request_tools_are_own_writes(self):
-        for name in ("attendance_clock_in", "attendance_clock_out", "trip_return", "trip_request", "expense_request", "purchase_request", "leave_request"):
+        for name in ("attendance_clock_in", "attendance_clock_out", "trip_return", "trip_request", "trip_cancel", "expense_request", "purchase_request", "leave_request"):
             spec = self.by_name[name]
             safety = tool_safety(spec.method, spec.path)
             self.assertFalse(safety["read_only"], name)

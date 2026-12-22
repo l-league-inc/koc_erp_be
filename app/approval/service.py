@@ -1,6 +1,6 @@
 """결재 신청, 대기 목록, 승인·반려입니다.
 
-휴가·야근·지출 신청·구매 요청·출장 신청을 한곳에서 보고 결정합니다.
+휴가·야근·지출 신청·구매 요청·출장 신청과 승인된 출장의 취소 요청을 한곳에서 보고 결정합니다.
 
 - 신청: 지출·구매·출장은 본인 임직원 기록으로만 올라가고 상태는 대기입니다(approval.guard).
 
@@ -19,6 +19,9 @@ from django.utils import timezone
 from ninja.errors import HttpError
 
 from approval.guard import (
+    CANCEL_REJECT_REASON_SLUG,
+    CANCEL_STATUS_SLUG,
+    CANCELLED,
     EXPENSE_SLUG,
     PURCHASE_SLUG,
     TRIP_SLUG,
@@ -86,7 +89,19 @@ KINDS: dict[str, Kind] = {
         ("destination", "period", "purpose", "estimated_cost"),
         requester=requester_slug(TRIP_SLUG),
     ),
+    # 승인된 출장을 신청자가 취소하려는 요청입니다(approval.trip_cancel).
+    "trip_cancel": Kind(
+        "trip_cancel",
+        "출장 취소",
+        TRIP_SLUG,
+        CANCEL_STATUS_SLUG,
+        ("destination", "period", "purpose", "cancel_reason"),
+        requester=requester_slug(TRIP_SLUG),
+        reason_slug=CANCEL_REJECT_REASON_SLUG,
+    ),
 }
+# 결정 시각이 아니라 요청이 들어간 시각을 신청 시각으로 보여 줄 종류입니다.
+_REQUESTED_AT_UPDATED = frozenset({"overtime", "trip_cancel"})
 
 
 def is_manager(user, workspace_id: int) -> bool:
@@ -129,6 +144,10 @@ def decide(
         from leave.service import decide_leave
 
         decide_leave(user, workspace_id, record_id, decision, source, reason)
+    elif kind.key == "trip_cancel":
+        from approval.trip_cancel import decide_trip_cancel
+
+        decide_trip_cancel(user, workspace_id, record_id, decision, source, reason)
     elif kind.key == "overtime":
         from attendance.service import decide_overtime
 
@@ -164,7 +183,7 @@ def decide(
 def _kind(key: str) -> Kind:
     kind = KINDS.get(key)
     if kind is None:
-        raise HttpError(400, "kind는 leave, overtime, expense, purchase, trip 중 하나입니다.")
+        raise HttpError(400, "kind는 leave, overtime, expense, purchase, trip, trip_cancel 중 하나입니다.")
     return kind
 
 
@@ -220,7 +239,7 @@ def _item(kind: Kind, database: Database, record: Record) -> dict[str, Any]:
     if cards and isinstance(cards[0], dict) and cards[0].get("id") is not None:
         employee = {"id": int(cards[0]["id"]), "title": str(cards[0].get("title") or "")}
     summary = {slug: values.get(slug) for slug in kind.summary_slugs if slug in values}
-    requested_at = record.updated_at if kind.key == "overtime" else record.created_at
+    requested_at = record.updated_at if kind.key in _REQUESTED_AT_UPDATED else record.created_at
     return {
         "kind": kind.key,
         "kind_label": kind.label,
@@ -248,7 +267,7 @@ def request_trip(
     estimated_cost: int | None,
     source: str = RecordActivity.Source.USER,
 ) -> dict[str, Any]:
-    """본인 출장을 신청합니다. 같은 날 시작하는 본인 출장이 대기·승인 상태로 있으면 409입니다."""
+    """본인 출장을 신청합니다. 같은 날 시작하는 본인 출장이 대기·승인 상태로 있으면 409입니다(반려·취소는 빼고 봅니다)."""
     kind = KINDS["trip"]
     database = _request_database(user, workspace_id, kind)
     employee = _self_employee(user, workspace_id)
@@ -385,7 +404,7 @@ def _has_trip_on(database: Database, employee_id: int, start: date) -> bool:
     ]
     for record in Record.objects.filter(id__in=mine):
         values = export_values(record)
-        if str(values.get("approval_status") or "") == REJECTED:
+        if str(values.get("approval_status") or "") in {REJECTED, CANCELLED}:
             continue
         period = values.get("period")
         begin = period.get("start") if isinstance(period, dict) else period

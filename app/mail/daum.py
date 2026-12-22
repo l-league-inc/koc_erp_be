@@ -12,6 +12,7 @@ import smtplib
 import ssl
 import time
 from collections.abc import Iterator
+from dataclasses import dataclass
 from email.header import decode_header, make_header
 from email.headerregistry import HeaderRegistry, UnstructuredHeader
 from email import policy
@@ -27,8 +28,9 @@ logger = logging.getLogger("django")
 
 # 제공자마다 다른 보낸편지함 이름 대신 쓰는 공통 값입니다.
 SENT_FOLDER = "sent"
-# 서버가 \Sent 표시를 주지 않을 때 이 순서로 찾습니다.
-_SENT_NAMES = ("Sent Messages", "Sent", "Sent Items", "Sent Mail", "보낸메일함", "보낸편지함")
+# 서버가 \Sent 표시를 주지 않을 때 이 순서로 찾습니다. Daum 웹메일의 보낸편지함을 먼저 봅니다.
+_SENT_NAMES = ("보낸편지함", "보낸메일함", "Sent Messages", "Sent", "Sent Items", "Sent Mail")
+_FOLDER_ROLES = {"\\sent": "sent", "\\drafts": "drafts", "\\trash": "trash", "\\junk": "junk"}
 _LIST_LINE = re.compile(rb'^\((?P<flags>[^)]*)\) (?:"(?:[^"\\]|\\.)*"|NIL) (?P<name>.+)$', re.DOTALL)
 _MESSAGE_ID = re.compile(r"<[^<>\s]+>")
 _REFERENCES_LIMIT = 20
@@ -248,56 +250,191 @@ def _mailbox_name(folder: str) -> str:
     return f'"{escaped}"'
 
 
-def _sent_mailbox(client: imaplib.IMAP4_SSL) -> str | None:
-    """보낸편지함의 IMAP 인자입니다. 서버의 \\Sent 표시를 먼저 보고, 없으면 흔한 이름으로 찾습니다."""
+@dataclass(frozen=True)
+class _Mailbox:
+    """서버 LIST 한 줄입니다. args는 IMAP 명령에 넣어 볼 값(앞에서부터), name은 사람이 읽는 이름입니다."""
+
+    args: tuple[str | bytes, ...]
+    name: str
+    flags: frozenset[str]
+
+    @property
+    def arg(self) -> str | bytes:
+        return self.args[0]
+
+    @property
+    def selectable(self) -> bool:
+        return "\\noselect" not in self.flags and "\\nonexistent" not in self.flags
+
+
+def _decode_mutf7(name: str) -> str:
+    """수정된 UTF-7(RFC 3501 5.1.3) 폴더 이름을 읽을 수 있는 글자로 바꿉니다. 깨진 조각은 그대로 둡니다."""
+
+    def piece(match: re.Match[str]) -> str:
+        body = match.group(1)
+        if not body:
+            return "&"
+        data = body.replace(",", "/")
+        try:
+            return base64.b64decode(data + "=" * (-len(data) % 4)).decode("utf-16-be")
+        except (ValueError, UnicodeDecodeError):
+            return match.group(0)
+
+    return re.sub(r"&([A-Za-z0-9+,]*)-", piece, name)
+
+
+def _normalized(name: str) -> str:
+    """띄어쓰기·대소문자만 다른 이름은 같은 폴더로 봅니다."""
+    return re.sub(r"\s+", "", name).casefold()
+
+
+def _leaf_key(name: str) -> str:
+    """INBOX.Sent, INBOX/보낸편지함처럼 계층 안에 있는 폴더는 마지막 조각으로 봅니다."""
+    return _normalized(re.split(r"[/.]", name)[-1])
+
+
+_SENT_KEYS = tuple(_normalized(name) for name in _SENT_NAMES)
+
+
+def _quote_raw(raw: bytes) -> bytes:
+    return b'"' + raw.replace(b"\\", b"\\\\").replace(b'"', b'\\"') + b'"'
+
+
+def _list_mailboxes(client: imaplib.IMAP4_SSL) -> list[_Mailbox]:
+    """서버의 폴더 목록입니다. 규격과 달리 UTF-8 이름을 그대로 주는 서버도 읽습니다."""
     status, lines = client.list()
     if status != "OK":
-        return None
-    by_name: dict[str, str] = {}
+        return []
+    boxes: list[_Mailbox] = []
     for line in lines or []:
         if isinstance(line, tuple):
             # 이름이 리터럴({길이})로 오면 (머리, 이름) 두 조각입니다.
-            head, name = line[0], line[1]
-            match = _LIST_LINE.match(head)
-            quoted = b'"' + name.replace(b"\\", b"\\\\").replace(b'"', b'\\"') + b'"'
+            match = _LIST_LINE.match(bytes(line[0]))
+            raw = bytes(line[1])
         elif isinstance(line, (bytes, bytearray)):
             match = _LIST_LINE.match(bytes(line))
             raw = match["name"].strip() if match else b""
-            quoted = raw if raw.startswith(b'"') else b'"' + raw + b'"'
+            if len(raw) >= 2 and raw.startswith(b'"') and raw.endswith(b'"'):
+                raw = re.sub(rb"\\(.)", rb"\1", raw[1:-1])
         else:
             continue
-        if match is None:
+        if match is None or not raw:
             continue
-        mailbox = quoted.decode("ascii", errors="replace")
-        flags = match["flags"].lower().split()
-        if b"\\noselect" in flags:
+        flags = frozenset(match["flags"].decode("ascii", errors="replace").lower().split())
+        try:
+            try:
+                text = raw.decode("ascii")
+            except UnicodeDecodeError:
+                # 수정된 UTF-7 대신 UTF-8을 그대로 주는 서버입니다. 변환한 이름과 받은 그대로를 차례로 써 봅니다.
+                name = raw.decode("utf-8", errors="replace")
+                args: tuple[str | bytes, ...] = (_mailbox_name(name), _quote_raw(raw))
+            else:
+                name = _decode_mutf7(text)
+                args = (_mailbox_name(text),)
+        except HttpError:
             continue
-        if b"\\sent" in flags:
-            return mailbox
-        by_name.setdefault(mailbox.lower(), mailbox)
-    for name in _SENT_NAMES:
-        found = by_name.get(_mailbox_name(name).lower())
-        if found is not None:
-            return found
-    return None
+        boxes.append(_Mailbox(args=args, name=name, flags=flags))
+    return boxes
 
 
-def _open_folder(client: imaplib.IMAP4_SSL, folder: str) -> None:
-    """폴더를 읽기 전용으로 엽니다. 서버가 이름을 거절하면 400, 연결이 끊기면 502입니다."""
-    try:
-        mailbox = _sent_mailbox(client) if folder == SENT_FOLDER else _mailbox_name(folder)
-    except (imaplib.IMAP4.error, OSError) as exc:
-        raise HttpError(502, "메일 서버에 연결할 수 없습니다.") from exc
-    if mailbox is None:
-        raise HttpError(400, "보낸편지함을 찾을 수 없습니다.")
+def _sent_candidates(boxes: list[_Mailbox]) -> list[_Mailbox]:
+    """보낸편지함 후보를 고를 순서대로 둡니다. \\Sent 표시가 먼저이고, 그다음 흔한 이름 순입니다."""
+    usable = [box for box in boxes if box.selectable]
+    found = [box for box in usable if "\\sent" in box.flags]
+    for key in _SENT_KEYS:
+        found.extend(box for box in usable if _leaf_key(box.name) == key and box not in found)
+    return found
+
+
+def _sent_mailbox(client: imaplib.IMAP4_SSL) -> str | bytes | None:
+    """보낸편지함의 첫 후보 IMAP 인자입니다. 서버의 \\Sent 표시를 먼저 보고, 없으면 흔한 이름으로 찾습니다."""
+    candidates = _sent_candidates(_list_mailboxes(client))
+    return candidates[0].arg if candidates else None
+
+
+def _examine(client: imaplib.IMAP4_SSL, mailbox: str | bytes) -> bool:
+    """폴더를 읽기 전용으로 열어 봅니다. 서버가 거절하면 False, 연결이 끊기면 502입니다."""
     try:
         status, _ = client.select(mailbox, readonly=True)
     except (imaplib.IMAP4.abort, OSError) as exc:
         raise HttpError(502, "메일 서버에 연결할 수 없습니다.") from exc
-    except imaplib.IMAP4.error as exc:
-        raise HttpError(400, "메일함 폴더를 열 수 없습니다.") from exc
-    if status != "OK":
+    except imaplib.IMAP4.error:
+        return False
+    return status == "OK"
+
+
+def _examine_box(client: imaplib.IMAP4_SSL, box: _Mailbox, *, skip: str | bytes | None = None) -> bool:
+    return any(_examine(client, arg) for arg in box.args if arg != skip)
+
+
+def _boxes(client: imaplib.IMAP4_SSL) -> list[_Mailbox]:
+    try:
+        return _list_mailboxes(client)
+    except (imaplib.IMAP4.error, OSError) as exc:
+        raise HttpError(502, "메일 서버에 연결할 수 없습니다.") from exc
+
+
+def _open_folder(client: imaplib.IMAP4_SSL, folder: str) -> None:
+    """폴더를 읽기 전용으로 엽니다. 서버가 이름을 거절하면 400, 연결이 끊기면 502입니다.
+
+    이름 그대로 열리지 않으면 서버 폴더 목록에서 띄어쓰기·대소문자만 다른 폴더를 찾고,
+    보낸편지함 별칭(보낸편지함, Sent Messages 등)이면 실제 보낸편지함을 찾아 다시 엽니다.
+    """
+    if folder != SENT_FOLDER:
+        mailbox = _mailbox_name(folder)
+        if _examine(client, mailbox):
+            return
+        boxes = _boxes(client)
+        wanted = _normalized(folder)
+        retry = [box for box in boxes if box.selectable and _normalized(box.name) == wanted]
+        if wanted in _SENT_KEYS:
+            retry.extend(box for box in _sent_candidates(boxes) if box not in retry)
+        if any(_examine_box(client, box, skip=mailbox) for box in retry):
+            return
         raise HttpError(400, "메일함 폴더를 열 수 없습니다.")
+    boxes = _boxes(client)
+    candidates = _sent_candidates(boxes)
+    if not candidates:
+        logger.warning("mail sent folder not found folders=%s", [box.name for box in boxes])
+        raise HttpError(400, "보낸편지함을 찾을 수 없습니다.")
+    if any(_examine_box(client, box) for box in candidates):
+        return
+    logger.warning("mail sent folder refused candidates=%s", [box.name for box in candidates])
+    raise HttpError(400, "메일함 폴더를 열 수 없습니다.")
+
+
+def _folder_role(box: _Mailbox, sent: _Mailbox | None) -> str:
+    if box.name.upper() == "INBOX":
+        return "inbox"
+    if box == sent:
+        return "sent"
+    for flag, role in _FOLDER_ROLES.items():
+        if flag in box.flags and role != "sent":
+            return role
+    return ""
+
+
+def list_folders(username: str, password: str, server: MailServer) -> list[dict[str, Any]]:
+    """메일함 폴더 목록입니다. name을 메일 목록의 folder로 그대로 넘깁니다."""
+    client = _imap_login(username, password, server)
+    try:
+        boxes = _boxes(client)
+        candidates = _sent_candidates(boxes)
+        sent = candidates[0] if candidates else None
+        return [
+            {
+                "name": box.name,
+                "role": _folder_role(box, sent),
+                "selectable": box.selectable,
+                "flags": sorted(flag.lstrip("\\") for flag in box.flags),
+            }
+            for box in boxes
+        ]
+    finally:
+        try:
+            client.logout()
+        except Exception:
+            pass
 
 
 def _close_smtp(client: smtplib.SMTP | None) -> None:
@@ -694,35 +831,77 @@ def get_thread_headers(
     return {"In-Reply-To": original[0], "References": " ".join([*chain, original[0]])}
 
 
+@dataclass(frozen=True)
+class _SentCopy:
+    saved: bool
+    folder: str = ""
+    error: str = ""
+
+
+def _already_saved(client: imaplib.IMAP4_SSL, mailbox: str | bytes, message_id: str) -> bool:
+    """메일 서버가 SMTP 발송분을 스스로 저장했는지 봅니다. 검색을 못 하는 서버면 저장 안 된 것으로 봅니다."""
+    try:
+        status, _ = client.select(mailbox, readonly=True)
+        if status != "OK":
+            return False
+        status, found = client.uid("search", None, "HEADER", "Message-ID", f'"{message_id}"')
+    except imaplib.IMAP4.abort:
+        raise
+    except imaplib.IMAP4.error:
+        return False
+    return status == "OK" and bool(_uid_tokens(found))
+
+
+def _append(client: imaplib.IMAP4_SSL, mailbox: str | bytes, raw: bytes) -> bool:
+    try:
+        status, _ = client.append(mailbox, "(\\Seen)", imaplib.Time2Internaldate(time.time()), raw)
+    except imaplib.IMAP4.abort:
+        raise
+    except imaplib.IMAP4.error:
+        return False
+    return status == "OK"
+
+
 def _save_to_sent(
     username: str, password: str, server: MailServer, message: EmailMessage, bcc: list[str]
-) -> bool:
-    """보낸 메일을 보낸편지함에 넣습니다. 이미 나간 메일이라 실패해도 오류를 내지 않습니다."""
+) -> _SentCopy:
+    """보낸 메일을 보낸편지함에 넣습니다. 이미 나간 메일이라 실패해도 오류를 내지 않고 사유만 돌려줍니다.
+
+    첫 후보 폴더가 열리지 않거나 저장을 거절하면 다음 후보에 넣어 봅니다.
+    """
     client: imaplib.IMAP4_SSL | None = None
     try:
         client = _imap_login(username, password, server)
-        mailbox = _sent_mailbox(client)
-        if mailbox is None:
-            logger.warning("mail sent folder not found provider=%s", server.provider)
-            return False
-        # 메일 서버가 SMTP 발송분을 스스로 저장했으면 두 번 넣지 않습니다.
-        status, _ = client.select(mailbox, readonly=True)
-        if status == "OK":
-            status, found = client.uid("search", None, "HEADER", "Message-ID", f'"{message["Message-ID"]}"')
-            if status == "OK" and _uid_tokens(found):
-                return True
+        boxes = _list_mailboxes(client)
+        candidates = _sent_candidates(boxes)
+        if not candidates:
+            logger.warning(
+                "mail sent folder not found provider=%s folders=%s",
+                server.provider,
+                [box.name for box in boxes],
+            )
+            return _SentCopy(False, error="보낸편지함을 찾을 수 없습니다.")
         if bcc:
             message["Bcc"] = ", ".join(bcc)
-        status, _ = client.append(
-            mailbox,
-            "(\\Seen)",
-            imaplib.Time2Internaldate(time.time()),
-            message.as_bytes(policy=_SEND_POLICY.clone(linesep="\r\n")),
+        raw = message.as_bytes(policy=_SEND_POLICY.clone(linesep="\r\n"))
+        message_id = str(message["Message-ID"])
+        for box in candidates:
+            for mailbox in box.args:
+                if _already_saved(client, mailbox, message_id) or _append(client, mailbox, raw):
+                    return _SentCopy(True, folder=box.name)
+        logger.warning(
+            "mail sent copy refused provider=%s candidates=%s folders=%s",
+            server.provider,
+            [box.name for box in candidates],
+            [box.name for box in boxes],
         )
-        return status == "OK"
+        return _SentCopy(False, error="메일 서버가 보낸편지함 저장을 거절했습니다.")
+    except HttpError as exc:
+        logger.warning("mail sent copy failed provider=%s reason=%s", server.provider, exc.message)
+        return _SentCopy(False, error=str(exc.message))
     except Exception:
         logger.warning("mail sent copy failed provider=%s", server.provider, exc_info=True)
-        return False
+        return _SentCopy(False, error="보낸편지함에 저장하지 못했습니다.")
     finally:
         if client is not None:
             try:
@@ -784,7 +963,7 @@ def send_message(
             client.quit()
         except Exception:
             pass
-    saved = _save_to_sent(username, password, server, message, bcc_list)
+    copy = _save_to_sent(username, password, server, message, bcc_list)
     return {
         "sender": from_addr,
         "to": recipients,
@@ -795,5 +974,7 @@ def send_message(
             {"filename": filename, "content_type": mime, "size": len(content)}
             for filename, content, mime in attachments or []
         ],
-        "saved_to_sent": saved,
+        "saved_to_sent": copy.saved,
+        "sent_folder": copy.folder,
+        "sent_error": copy.error,
     }

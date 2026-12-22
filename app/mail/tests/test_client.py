@@ -90,6 +90,7 @@ class MailFolderTests(SimpleTestCase):
         client = MagicMock()
         client.select.configure_mock(**(select or {"return_value": ("OK", [b"0"])}))
         client.uid.return_value = ("OK", [b""])
+        client.list.return_value = ("OK", [b'(\\HasNoChildren) "/" "INBOX"'])
         return client
 
     def opened(self, folder: str) -> str:

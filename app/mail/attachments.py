@@ -1,8 +1,9 @@
 """발송 첨부를 확인하고 실제 파일로 바꿉니다.
 
-첨부는 세 곳에서 옵니다.
+첨부는 네 곳에서 옵니다.
 - mail: 내 메일함에 있는 메일의 첨부(uid, folder, part_id)
 - document: 회사 문서함 파일(workspace_id, file_id)
+- upload: 메일 업로드 링크로 PC에서 올린 임시 파일(upload_key 또는 upload_id). 문서함에는 없습니다.
 - 화면에서 직접 올린 파일
 """
 
@@ -24,6 +25,7 @@ from ninja.errors import HttpError
 from document.models import DocumentFile, DocumentMailLog
 from document.storage import download_to_temp
 from document.utils import get_visible_file
+from mail.models import MailUpload
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +45,7 @@ MailFetcher = Callable[[str, str, list[str]], list[tuple[str, str, bytes]]]
 class ResolvedAttachments:
     files: list[OutgoingFile] = field(default_factory=list)
     documents: list[DocumentFile] = field(default_factory=list)
+    uploads: list[MailUpload] = field(default_factory=list)
 
 
 def clean_filename(name: str | None) -> str:
@@ -108,12 +111,46 @@ def normalize_refs(refs: Iterable[dict[str, Any]] | None) -> list[dict[str, Any]
                 }
             except (KeyError, TypeError, ValueError):
                 raise HttpError(400, "문서 첨부는 workspace_id와 file_id가 필요합니다.") from None
+        elif source == "upload":
+            item = _upload_ref(ref)
         else:
-            raise HttpError(400, "첨부 source는 mail 또는 document입니다.")
+            raise HttpError(400, "첨부 source는 mail, document, upload 중 하나입니다.")
         if item not in cleaned:
             cleaned.append(item)
     assert_limits(len(cleaned), 0)
     return cleaned
+
+
+def _upload_ref(ref: dict[str, Any]) -> dict[str, Any]:
+    upload_key = str(ref.get("upload_key") or "").strip()
+    raw_id = ref.get("upload_id")
+    try:
+        upload_id = None if raw_id in (None, "") else int(raw_id)
+    except (TypeError, ValueError):
+        raise HttpError(400, "upload_id가 올바르지 않습니다.") from None
+    if not upload_key and upload_id is None:
+        raise HttpError(400, "PC 파일 첨부는 upload_key나 upload_id가 필요합니다.")
+    return {"source": "upload", "upload_key": upload_key, "upload_id": upload_id}
+
+
+def _uploads(user, refs: list[dict[str, Any]]) -> dict[int, list[MailUpload]]:
+    """내가 올린 파일 중 아직 붙일 수 있는 것만 가져옵니다. 같은 파일은 처음 지정한 자리에 한 번만 둡니다."""
+    found: dict[int, list[MailUpload]] = {}
+    seen: set[int] = set()
+    for index, ref in enumerate(refs):
+        if ref["source"] != "upload":
+            continue
+        rows = MailUpload.objects.filter(user=user, expires_at__gt=timezone.now())
+        if ref["upload_id"] is not None:
+            rows = rows.filter(id=ref["upload_id"])
+        if ref["upload_key"]:
+            rows = rows.filter(upload_key=ref["upload_key"])
+        items = list(rows.order_by("id"))
+        if not items:
+            raise HttpError(404, "올린 파일을 찾을 수 없습니다. 올린 지 하루가 지났으면 다시 올려 주세요.")
+        found[index] = [item for item in items if item.id not in seen]
+        seen.update(item.id for item in items)
+    return found
 
 
 def _documents(user, refs: list[dict[str, Any]]) -> dict[int, DocumentFile]:
@@ -148,6 +185,21 @@ def _read_document(file: DocumentFile) -> bytes:
         os.remove(path)
 
 
+def _read_upload(upload: MailUpload) -> bytes:
+    try:
+        path = download_to_temp(upload.object_key, "")
+    except HttpError:
+        raise
+    except Exception as exc:
+        logger.warning("mail upload download failed upload_id=%s", upload.id, exc_info=True)
+        raise HttpError(502, "올린 파일을 가져오지 못했습니다.") from exc
+    try:
+        with open(path, "rb") as handle:
+            return handle.read()
+    finally:
+        os.remove(path)
+
+
 def resolve(
     user,
     refs: Iterable[dict[str, Any]] | None,
@@ -159,28 +211,40 @@ def resolve(
     items = normalize_refs(refs)
     ready = list(extra)
     total = sum(len(content) for _name, content, _mime in ready)
-    count = len(ready) + len(items)
     documents = _documents(user, items)
-    assert_limits(count, total + sum(file.size for file in documents.values()))
+    uploads = _uploads(user, items)
+    # upload_key 하나는 그 링크로 올린 파일 여러 개입니다.
+    count = len(ready) + len(items) - len(uploads) + sum(len(rows) for rows in uploads.values())
+    stored = sum(file.size for file in documents.values()) + sum(
+        row.size for rows in uploads.values() for row in rows
+    )
+    assert_limits(count, total + stored)
 
-    found: dict[int, OutgoingFile] = {}
+    found: dict[int, list[OutgoingFile]] = {}
     for (uid, folder), indexes in _mail_groups(items).items():
         parts = fetch_mail(uid, folder, [items[index]["part_id"] for index in indexes])
         for index, (name, mime, content) in zip(indexes, parts, strict=True):
             filename = clean_filename(name)
-            found[index] = (filename, content, clean_mime(mime, filename))
+            found[index] = [(filename, content, clean_mime(mime, filename))]
             total += len(content)
-    assert_limits(count, total + sum(file.size for file in documents.values()))
+    assert_limits(count, total + stored)
     for index, file in documents.items():
         filename = clean_filename(file.original_filename)
         content = _read_document(file)
-        found[index] = (filename, content, clean_mime(file.content_type, filename))
+        found[index] = [(filename, content, clean_mime(file.content_type, filename))]
         total += len(content)
+    for index, rows in uploads.items():
+        found[index] = []
+        for row in rows:
+            content = _read_upload(row)
+            found[index].append((row.filename, content, clean_mime(row.content_type, row.filename)))
+            total += len(content)
     # 문서 size는 올린 쪽이 적은 값이라 실제 바이트로 한 번 더 봅니다.
     assert_limits(count, total)
     return ResolvedAttachments(
-        files=[*ready, *(found[index] for index in range(len(items)))],
+        files=[*ready, *(file for index in range(len(items)) for file in found[index])],
         documents=list(documents.values()),
+        uploads=[row for rows in uploads.values() for row in rows],
     )
 
 
@@ -192,27 +256,44 @@ def describe(
     """발송 초안에 보여 줄 파일 이름과 크기를 붙입니다. 문서 내용은 내려받지 않습니다."""
     items = normalize_refs(refs)
     documents = _documents(user, items)
-    described: dict[int, dict[str, Any]] = {}
+    described: dict[int, list[dict[str, Any]]] = {}
     for index, file in documents.items():
-        described[index] = {
-            **items[index],
-            "filename": clean_filename(file.original_filename),
-            "content_type": file.content_type,
-            "size": file.size,
-        }
+        described[index] = [
+            {
+                **items[index],
+                "filename": clean_filename(file.original_filename),
+                "content_type": file.content_type,
+                "size": file.size,
+            }
+        ]
+    for index, rows in _uploads(user, items).items():
+        # 링크 하나로 올린 파일도 하나씩 적어 두어야 확인할 때 무엇이 붙는지 보입니다.
+        described[index] = [
+            {
+                "source": "upload",
+                "upload_key": row.upload_key,
+                "upload_id": row.id,
+                "filename": row.filename,
+                "content_type": row.content_type,
+                "size": row.size,
+            }
+            for row in rows
+        ]
     for (uid, folder), indexes in _mail_groups(items).items():
         parts = {part["part_id"]: part for part in load_message(uid, folder)["attachments"]}
         for index in indexes:
             part = parts.get(items[index]["part_id"])
             if part is None:
                 raise HttpError(404, "첨부를 찾을 수 없습니다.")
-            described[index] = {
-                **items[index],
-                "filename": clean_filename(part["filename"]),
-                "content_type": part["content_type"],
-                "size": part["size"],
-            }
-    result = [described[index] for index in range(len(items))]
+            described[index] = [
+                {
+                    **items[index],
+                    "filename": clean_filename(part["filename"]),
+                    "content_type": part["content_type"],
+                    "size": part["size"],
+                }
+            ]
+    result = [item for index in range(len(items)) for item in described[index]]
     assert_limits(len(result), sum(item["size"] for item in result))
     return result
 

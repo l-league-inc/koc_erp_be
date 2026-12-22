@@ -29,7 +29,9 @@ from document.views import media_download, media_upload_page
 from estimate.api import router as estimate_router
 from repair.api import router as repair_router
 from drive.api import router as drive_router
+from mail.api import link_router as mail_link_router
 from mail.api import router as mail_router
+from mail.views import mail_upload_page
 from workspace.api import router as workspace_router
 
 from config.api import router as aws_router
@@ -103,6 +105,7 @@ base_api.add_router("api/v1/workbot", workbot_router)
 base_api.add_router("api/v1/document", document_router)
 base_api.add_router("api/v1/document-link", document_link_router)
 base_api.add_router("api/v1/mail", mail_router)
+base_api.add_router("api/v1/mail-link", mail_link_router)
 base_api.add_router("api/v1/dashboard", dashboard_router)
 base_api.add_router("api/v1/estimate", estimate_router)
 base_api.add_router("api/v1/repair", repair_router)
@@ -138,6 +141,7 @@ urlpatterns = [
     path("oauth/token", oauth_token, name="oauth-token"),
     path("media/download/<str:token>", media_download, name="media-download"),
     path("media/upload/<str:token>", media_upload_page, name="media-upload"),
+    path("media/mail-upload/<str:token>", mail_upload_page, name="mail-upload"),
     path("wiki/", include("wiki.urls")),
     path("admin/", admin.site.urls),
     path("", base_api.urls),

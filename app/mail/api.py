@@ -9,12 +9,13 @@ from ninja.errors import ValidationError
 from pydantic import ValidationError as PydanticValidationError
 
 from api.security import jwt_auth
-from mail import service
+from mail import service, uploads
 from mail.attachments import read_uploads
 from mail.reply import draft_reply
 from mail.schema import (
     MailAccountResponseSchema,
     MailAccountUpsertSchema,
+    MailFolderSchema,
     MailNotifySchema,
     MailMessageDetailSchema,
     MailMessageListItemSchema,
@@ -22,10 +23,14 @@ from mail.schema import (
     MailReplyDraftSchema,
     MailSendResponseSchema,
     MailSendSchema,
+    MailUploadLinkSchema,
+    MailUploadSchema,
 )
 from workspace.utils import is_mcp_request
 
 router = Router(tags=["Mail"])
+# 로그인 없이 업로드 링크의 서명으로 여는 경로입니다. /api/v1/mail-link에 붙습니다.
+link_router = Router(tags=["Mail"])
 
 
 @router.get(
@@ -102,6 +107,20 @@ async def list_messages_api(
         limit=limit,
         unread_only=unread_only,
     )
+
+
+@router.get(
+    "/folders",
+    summary="[C] 메일함 폴더 목록",
+    description=(
+        "메일 서버의 폴더 목록입니다. name을 메일 목록의 folder로 넘기면 그 폴더를 엽니다. "
+        "role이 sent인 폴더가 발송 사본을 넣는 보낸편지함이고, folder=sent로 열리는 폴더입니다."
+    ),
+    response=list[MailFolderSchema],
+    auth=jwt_auth,
+)
+async def list_folders_api(request):
+    return await sync_to_async(service.list_folders)(request.auth)
 
 
 def _content_disposition(filename: str) -> str:
@@ -190,6 +209,32 @@ async def send_message_api(request, payload: MailSendSchema):
 
 
 @router.post(
+    "/upload-link",
+    summary="[C] 메일 첨부 업로드 링크",
+    description=(
+        "PC 파일을 메일에 붙이려고 잠시 올리는 링크를 만듭니다. 문서함에는 저장하지 않습니다. "
+        "url은 브라우저로 열어 파일을 고르는 페이지, direct_url은 multipart의 file 하나를 바로 보내는 주소이고 30분 동안 씁니다. "
+        "올린 파일은 발송 attachments에 {source: upload, upload_key}로 붙이고, 24시간 뒤 지웁니다."
+    ),
+    response={201: MailUploadLinkSchema},
+    auth=jwt_auth,
+)
+async def create_upload_link_api(request):
+    return 201, await sync_to_async(uploads.create_upload_link)(request.auth)
+
+
+@router.get(
+    "/uploads",
+    summary="[C] 메일 첨부로 올린 파일",
+    description="업로드 링크로 올린 파일 중 아직 붙일 수 있는 것입니다. 본인이 만든 링크의 upload_key만 보입니다.",
+    response=list[MailUploadSchema],
+    auth=jwt_auth,
+)
+async def list_uploads_api(request, upload_key: str):
+    return await sync_to_async(uploads.list_uploads)(request.auth, upload_key)
+
+
+@router.post(
     "/send/files",
     summary="[C] 메일 작성 발송(파일 올리기)",
     description=(
@@ -226,3 +271,28 @@ def _send(user, payload: MailSendSchema, uploads: list[UploadedFile]) -> dict[st
         attachment_refs=[item.model_dump() for item in payload.attachments],
         in_reply_to=payload.in_reply_to.model_dump() if payload.in_reply_to else None,
     )
+
+
+@link_router.post(
+    "/{token}/file",
+    summary="[C] 메일 첨부 업로드 링크로 파일 올리기",
+    description=(
+        "multipart의 file 하나를 메일 첨부용으로 잠시 저장합니다. 로그인 대신 링크의 서명을 확인합니다. "
+        "한 링크로 20개, 합계 25MB까지이고 문서함에는 저장하지 않습니다."
+    ),
+    response={201: MailUploadSchema},
+    auth=None,
+)
+async def save_link_file_api(request, token: str, file: UploadedFile = File(...)):
+    return 201, await sync_to_async(uploads.save_link_file)(token, file)
+
+
+@link_router.get(
+    "/{token}/files",
+    summary="[C] 메일 첨부 업로드 링크로 올린 파일",
+    description="업로드 페이지가 이미 올린 파일을 보여 줄 때 씁니다. 로그인 대신 링크의 서명을 확인합니다.",
+    response=list[MailUploadSchema],
+    auth=None,
+)
+async def list_link_files_api(request, token: str):
+    return await sync_to_async(uploads.link_uploads)(token)

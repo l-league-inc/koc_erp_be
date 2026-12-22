@@ -17,7 +17,7 @@ from django.db.models import Count, F, Max, Q
 from django.utils import timezone
 from ninja.errors import HttpError
 
-from approval.guard import EXPENSE_SLUG, PURCHASE_SLUG, TRIP_SLUG
+from approval.guard import CANCEL_STATUS_SLUG, EXPENSE_SLUG, PURCHASE_SLUG, TRIP_SLUG
 from assistant.models import WorkbotRun
 from employee.employment import resigned_record_ids
 from leave.balance import APPROVED, LEAVE_SLUG, WAITING, as_date
@@ -44,7 +44,7 @@ AFTER_SERVICE_SLUG = "after_service"
 AFTER_SERVICE_CLOSED = ("종결", "완료")
 
 PENDING_ITEMS: tuple[tuple[str, str, str], ...] = (
-    ("forms", "양식 제출 확인", "휴가, 지출 신청서, 출장 신청이 확인을 기다립니다."),
+    ("forms", "양식 제출 확인", "휴가, 지출 신청서, 출장 신청, 출장 취소 요청이 확인을 기다립니다."),
     ("workbot_runs", "워크봇 실행 확정", "확정해야 반영되는 실행 결과입니다."),
     ("after_service", "미처리 A/S 접수", "담당자가 정해지지 않은 접수입니다."),
     ("purchase_requests", "구매 요청 승인", "승인 후 발주를 진행할 수 있습니다."),
@@ -90,8 +90,11 @@ def pending(who: Viewer) -> dict[str, Any]:
     leave_waiting = _count_status(who.workspace_id, LEAVE_SLUG, WAITING) if who.is_manager else 0
     expense_waiting = _count_status(who.workspace_id, EXPENSE_SLUG, WAITING) if who.is_manager else 0
     trip_waiting = _count_status(who.workspace_id, TRIP_SLUG, WAITING) if who.is_manager else 0
+    cancel_waiting = (
+        _count_status(who.workspace_id, TRIP_SLUG, WAITING, CANCEL_STATUS_SLUG) if who.is_manager else 0
+    )
     counts: dict[str, int] = {
-        "forms": leave_waiting + expense_waiting + trip_waiting,
+        "forms": leave_waiting + expense_waiting + trip_waiting + cancel_waiting,
         "workbot_runs": _waiting_runs(who),
         "after_service": _unassigned_after_service(who.workspace_id),
         "purchase_requests": (
@@ -108,7 +111,12 @@ def pending(who: Viewer) -> dict[str, Any]:
             "breakdown": None,
         }
         if key == "forms":
-            item["breakdown"] = {"leave": leave_waiting, "expense": expense_waiting, "trip": trip_waiting}
+            item["breakdown"] = {
+                "leave": leave_waiting,
+                "expense": expense_waiting,
+                "trip": trip_waiting,
+                "trip_cancel": cancel_waiting,
+            }
         items.append(item)
     return {"total": sum(counts.values()), "items": items}
 
@@ -242,12 +250,12 @@ def _on_leave(workspace_id: int, today: date, active: dict[int, str]) -> list[di
     return result
 
 
-def _count_status(workspace_id: int, slug: str, status: str) -> int:
+def _count_status(workspace_id: int, slug: str, status: str, status_slug: str = "approval_status") -> int:
     return PropertyValue.objects.filter(
         property__database__workspace_id=workspace_id,
         property__database__slug=slug,
         property__database__deleted_at__isnull=True,
-        property__slug="approval_status",
+        property__slug=status_slug,
         text_value=status,
         record__deleted_at__isnull=True,
     ).count()

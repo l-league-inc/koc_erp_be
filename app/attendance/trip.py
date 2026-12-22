@@ -1,12 +1,12 @@
 """오늘 출장 찾기입니다. 근태 오늘 상태와 출장 복귀 처리가 함께 씁니다.
 
 오늘이 출장기간(시작일~종료일, 종료일이 없으면 시작일 하루)에 드는 본인 출장 중
-반려되지 않은 건(대기·승인)을 고릅니다. 여러 건이면 복귀 전인 건, 늦게 시작한 건을 먼저 씁니다.
+반려·취소되지 않은 건(대기·승인)을 고릅니다. 여러 건이면 복귀 전인 건, 늦게 시작한 건을 먼저 씁니다.
 """
 
 from typing import Any
 
-from approval.guard import RETURNED_AT_SLUG, TRIP_SLUG, requester_slug
+from approval.guard import CANCELLED, RETURNED_AT_SLUG, TRIP_SLUG, requester_slug
 from attendance.guard import _norm_clock, _norm_date
 from leave.balance import REJECTED
 from leave.guard import _safe_ids
@@ -34,7 +34,7 @@ def today_trip(database: Database | None, employee_id: int, today: str) -> dict[
     found: list[dict[str, Any]] = []
     for record in Record.objects.filter(id__in=mine):
         trip = trip_summary(record)
-        if trip is None or trip["approval_status"] == REJECTED:
+        if trip is None or trip["approval_status"] in {REJECTED, CANCELLED}:
             continue
         if trip["start_date"] <= today <= trip["end_date"]:
             found.append(trip)

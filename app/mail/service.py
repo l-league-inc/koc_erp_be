@@ -76,6 +76,13 @@ def _credentials(account: UserMailAccount) -> tuple[str, str]:
     return account.username, crypto.decrypt_secret(account.password_encrypted)
 
 
+def _clear_error(account: UserMailAccount) -> None:
+    """같은 계정으로 다시 성공하면 지난 오류는 지웁니다. 남겨 두면 지금도 문제인 것처럼 보입니다."""
+    if account.last_error:
+        account.last_error = ""
+        account.save(update_fields=["last_error", "updated_at"])
+
+
 def _server_for(provider: str) -> MailServer:
     server = get_server(provider)
     if server is None:
@@ -175,7 +182,7 @@ def list_messages(
     server = _server_for(account.provider)
     folder_name = (folder or "INBOX").strip() or "INBOX"
     try:
-        return daum.list_messages(
+        items = daum.list_messages(
             username,
             password,
             server,
@@ -187,6 +194,22 @@ def list_messages(
         account.last_error = str(exc.message)
         account.save(update_fields=["last_error", "updated_at"])
         raise
+    _clear_error(account)
+    return items
+
+
+def list_folders(user) -> list[dict[str, Any]]:
+    """메일함 폴더 목록입니다. 보낸편지함으로 쓰는 폴더는 role이 sent입니다."""
+    account = _load_account(user)
+    username, password = _credentials(account)
+    try:
+        folders = daum.list_folders(username, password, _server_for(account.provider))
+    except HttpError as exc:
+        account.last_error = str(exc.message)
+        account.save(update_fields=["last_error", "updated_at"])
+        raise
+    _clear_error(account)
+    return folders
 
 
 def get_message(user, uid: str, *, folder: str = "INBOX") -> dict[str, Any]:
@@ -195,11 +218,13 @@ def get_message(user, uid: str, *, folder: str = "INBOX") -> dict[str, Any]:
     server = _server_for(account.provider)
     folder_name = (folder or "INBOX").strip() or "INBOX"
     try:
-        return daum.get_message(username, password, uid, server, folder=folder_name)
+        detail = daum.get_message(username, password, uid, server, folder=folder_name)
     except HttpError as exc:
         account.last_error = str(exc.message)
         account.save(update_fields=["last_error", "updated_at"])
         raise
+    _clear_error(account)
+    return detail
 
 
 def get_attachment(
@@ -299,4 +324,5 @@ def send_message(
         )
         raise
     outgoing.log_documents(user, files.documents, recipients=logged, subject=sent["subject"])
+    _clear_error(account)
     return sent

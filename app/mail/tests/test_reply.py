@@ -1,4 +1,5 @@
 import email
+import imaplib
 import json
 from email import policy
 from email.message import EmailMessage
@@ -23,6 +24,14 @@ User = get_user_model()
 # Outlook처럼 한 줄(78자)보다 긴 id입니다.
 LONG_ID = "<PS2P216MB0123A1B2C3D4E5F6A7B8C9D0E1F2A3B4C5@PS2P216MB0123.KORP216.PROD.OUTLOOK.COM>"
 SENT_LINE = b'(\\HasNoChildren \\Sent) "/" "Sent Messages"'
+# Daum 웹메일의 보낸편지함을 IMAP 이름(수정된 UTF-7)으로 적은 줄입니다.
+DAUM_SENT = daum._mailbox_name("보낸편지함").encode()
+DAUM_SENT_LINE = b'(\\HasNoChildren) "/" ' + DAUM_SENT
+
+
+def _only(accepted):
+    """accepted 폴더만 열어 주는 서버입니다."""
+    return lambda mailbox, readonly=False: ("OK", [b"1"]) if mailbox == accepted else ("NO", [b"no such mailbox"])
 
 
 def _original(**headers: str) -> bytes:
@@ -103,6 +112,68 @@ class SentFolderTests(SimpleTestCase):
         self.assertEqual(client.select.call_args.args[0], '"Sent Messages"')
         self.assertEqual((items[0]["folder"], items[0]["to"]), ("sent", "client@example.com"))
 
+    def test_daum_korean_sent_folder_comes_before_english_names(self):
+        self.assertEqual(self._mailbox(b'() "/" "Sent"', DAUM_SENT_LINE), DAUM_SENT.decode())
+        self.assertEqual(self._mailbox(b'(\\HasChildren) "." "INBOX"', b'() "." "INBOX.Sent"'), '"INBOX.Sent"')
+        spaced = daum._mailbox_name("보낸 편지함").encode()
+        self.assertEqual(self._mailbox(b'() "/" ' + spaced), spaced.decode())
+
+    def test_next_candidate_opens_when_first_is_refused(self):
+        client = _imap(folders=[SENT_LINE, DAUM_SENT_LINE])
+        client.select.side_effect = _only(DAUM_SENT.decode())
+        with patch("mail.daum._imap_login", return_value=client):
+            daum.list_messages("me", "pw", DAUM, folder="sent")
+        self.assertEqual(client.select.call_args.args[0], DAUM_SENT.decode())
+
+    def test_raw_utf8_folder_name_is_sent_as_received(self):
+        # 수정된 UTF-7 대신 UTF-8을 그대로 주고 그 이름만 받는 서버입니다.
+        raw = '"보낸편지함"'.encode()
+        client = _imap(folders=[b'(\\HasNoChildren) "/" ' + raw])
+        client.select.side_effect = _only(raw)
+        with patch("mail.daum._imap_login", return_value=client):
+            daum.list_messages("me", "pw", DAUM, folder="sent")
+        self.assertEqual(client.select.call_args.args[0], raw)
+
+    def test_sent_alias_opens_the_real_sent_folder(self):
+        # 에이전트가 folder에 sent 대신 화면에 보이는 이름을 넘긴 경우입니다.
+        for alias in ("보낸편지함", "Sent", "sent messages"):
+            client = _imap()
+            client.select.side_effect = _only('"Sent Messages"')
+            with patch("mail.daum._imap_login", return_value=client):
+                daum.list_messages("me", "pw", DAUM, folder=alias)
+            self.assertEqual(client.select.call_args.args[0], '"Sent Messages"')
+
+    def test_unknown_folder_is_still_400(self):
+        client = _imap(folders=[b'() "/" "INBOX"', b'() "/" "B/Report"'])
+        client.select.side_effect = _only('"B/Report"')
+        with patch("mail.daum._imap_login", return_value=client):
+            with self.assertRaises(HttpError) as caught:
+                daum.list_messages("me", "pw", DAUM, folder="A/Report")
+        self.assertEqual(caught.exception.status_code, 400)
+
+    def test_folder_list_marks_roles(self):
+        drafts = daum._mailbox_name("임시보관함").encode()
+        client = _imap(
+            folders=[
+                b'(\\HasNoChildren) "/" "INBOX"',
+                SENT_LINE,
+                b'(\\HasNoChildren \\Drafts) "/" ' + drafts,
+                b'(\\Noselect \\HasChildren) "/" "Archive"',
+            ]
+        )
+        with patch("mail.daum._imap_login", return_value=client):
+            folders = daum.list_folders("me", "pw", DAUM)
+        self.assertEqual(
+            [(item["name"], item["role"], item["selectable"]) for item in folders],
+            [
+                ("INBOX", "inbox", True),
+                ("Sent Messages", "sent", True),
+                ("임시보관함", "drafts", True),
+                ("Archive", "", False),
+            ],
+        )
+        self.assertEqual(folders[1]["flags"], ["hasnochildren", "sent"])
+
     def test_missing_sent_folder_is_400(self):
         with patch("mail.daum._imap_login", return_value=_imap(folders=[b'() "/" "INBOX"'])):
             with self.assertRaises(HttpError) as caught:
@@ -119,9 +190,7 @@ class SendCopyTests(SimpleTestCase):
             patch("mail.daum._smtp_login", return_value=smtp),
             patch("mail.daum._imap_login", return_value=imap),
         ):
-            result = daum.send_message(
-                "me", "pw", DAUM, to=["a@example.com"], subject="안녕", body="본문", **kwargs
-            )
+            result = daum.send_message("me", "pw", DAUM, to=["a@example.com"], subject="안녕", body="본문", **kwargs)
         return result, smtp.wire
 
     def test_copy_keeps_bcc_but_wire_does_not(self):
@@ -149,6 +218,45 @@ class SendCopyTests(SimpleTestCase):
         self.assertFalse(self._send(imap)[0]["saved_to_sent"])
         self.assertFalse(self._send(_imap(folders=[]))[0]["saved_to_sent"])
 
+    def test_result_names_the_folder(self):
+        result, _wire = self._send(_imap())
+        self.assertEqual((result["sent_folder"], result["sent_error"]), ("Sent Messages", ""))
+        result, _wire = self._send(_imap(folders=[b'() "/" "INBOX"']))
+        self.assertEqual(
+            (result["saved_to_sent"], result["sent_folder"], result["sent_error"]),
+            (False, "", "보낸편지함을 찾을 수 없습니다."),
+        )
+
+    def test_search_error_does_not_block_the_copy(self):
+        imap = _imap()
+        imap.uid.side_effect = imaplib.IMAP4.error("SEARCH command error: BAD")
+        result, _wire = self._send(imap)
+        self.assertTrue(result["saved_to_sent"])
+        imap.append.assert_called_once()
+
+    def test_refused_folder_falls_back_to_the_next_one(self):
+        imap = _imap(folders=[SENT_LINE, DAUM_SENT_LINE])
+        imap.select.side_effect = _only(DAUM_SENT.decode())
+        imap.append.side_effect = lambda mailbox, *_args: (
+            ("OK", [b""])
+            if mailbox == DAUM_SENT.decode()
+            else (
+                "NO",
+                [b"denied"],
+            )
+        )
+        result, _wire = self._send(imap)
+        self.assertEqual((result["saved_to_sent"], result["sent_folder"]), (True, "보낸편지함"))
+        self.assertEqual(imap.append.call_args.args[0], DAUM_SENT.decode())
+
+    def test_every_refusal_is_reported(self):
+        imap = _imap()
+        imap.append.return_value = ("NO", [b"denied"])
+        result, _wire = self._send(imap)
+        self.assertEqual(
+            (result["saved_to_sent"], result["sent_error"]), (False, "메일 서버가 보낸편지함 저장을 거절했습니다.")
+        )
+
     def test_long_message_ids_are_not_encoded(self):
         headers = {"In-Reply-To": LONG_ID, "References": f"<first@example.com> {LONG_ID}"}
         _result, wire = self._send(_imap(), thread_headers=headers)
@@ -167,9 +275,7 @@ class ThreadHeaderTests(SimpleTestCase):
             self._headers(b"Message-ID: <b@x>\r\nReferences: <root@x>\r\n <a@x>\r\n\r\n"),
             {"In-Reply-To": "<b@x>", "References": "<root@x> <a@x> <b@x>"},
         )
-        self.assertEqual(
-            self._headers(b"Message-ID: <b@x>\r\nIn-Reply-To: <a@x>\r\n\r\n")["References"], "<a@x> <b@x>"
-        )
+        self.assertEqual(self._headers(b"Message-ID: <b@x>\r\nIn-Reply-To: <a@x>\r\n\r\n")["References"], "<a@x> <b@x>")
         self.assertEqual(self._headers(b"Subject: none\r\n\r\n"), {})
 
     def test_long_chain_keeps_first_and_recent(self):
@@ -263,6 +369,4 @@ class ReplyApiTests(TestCase):
 
     async def test_account_tells_attachment_limits(self):
         response = await self.client.get("/account", headers=self.headers())
-        self.assertEqual(
-            response.json()["attachment_limits"], {"max_count": 20, "max_total_bytes": 25 * 1024 * 1024}
-        )
+        self.assertEqual(response.json()["attachment_limits"], {"max_count": 20, "max_total_bytes": 25 * 1024 * 1024})

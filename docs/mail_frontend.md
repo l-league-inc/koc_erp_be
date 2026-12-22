@@ -34,9 +34,12 @@ Daum은 `imap.daum.net:993`(SSL), `smtp.daum.net:465`(SSL)입니다. Naver는 `i
 - `GET /messages/{uid}` 본문, 원본 HTML·텍스트, 첨부 목록. 쿼리 `folder`
 - `GET /messages/{uid}/attachments/{part_id}` 첨부 원본 파일. 쿼리 `folder`
 - `POST /messages/{uid}/reply-draft` AI 답장 초안. 저장·발송하지 않음
+- `GET /folders` 메일함 폴더 목록. 보낸편지함으로 쓰는 폴더는 `role`이 `sent`
 - `folder`는 메일 서버의 폴더 이름입니다. 공백과 한글은 URL 인코딩만 해서 그대로 보냅니다(`Sent%20Messages`). 서버에 없는 폴더는 400 `메일함 폴더를 열 수 없습니다.`입니다. 보낸편지함은 제공자마다 이름이 달라 공통 값 `sent`(소문자)를 씁니다. 목록·상세·첨부·답장에서 모두 됩니다. 찾지 못하면 400 `보낸편지함을 찾을 수 없습니다.`입니다.
-- `POST /send` 즉시 발송(JSON). 받은 메일 첨부·문서함 파일을 `attachments`로 지정
+- 이름 그대로 열리지 않으면 서버 폴더 목록에서 띄어쓰기·대소문자만 다른 폴더를 엽니다. `보낸편지함`, `Sent Messages`처럼 보낸편지함 별칭을 넣어도 실제 보낸편지함을 엽니다.
+- `POST /send` 즉시 발송(JSON). 받은 메일 첨부·문서함 파일·업로드 링크로 올린 PC 파일을 `attachments`로 지정
 - `POST /send/files` 즉시 발송(multipart). PC 파일 올리기. `attachments`와 함께 쓸 수 있음
+- `POST /upload-link`, `GET /uploads` 메일 첨부용 PC 파일 업로드 링크(주로 MCP용). [PC 파일 업로드 링크](#pc-파일-업로드-링크)
 
 ### 계정 등록
 
@@ -148,6 +151,20 @@ Daum은 `imap.daum.net:993`(SSL), `smtp.daum.net:465`(SSL)입니다. Naver는 `i
   "snippet": "본문 앞부분"
 }
 ```
+
+#### 폴더 목록 `GET /folders`
+
+```json
+[
+  {"name": "INBOX", "role": "inbox", "selectable": true, "flags": ["hasnochildren"]},
+  {"name": "보낸편지함", "role": "sent", "selectable": true, "flags": ["hasnochildren"]},
+  {"name": "임시보관함", "role": "drafts", "selectable": true, "flags": ["drafts", "hasnochildren"]}
+]
+```
+
+- `name`은 사람이 읽는 이름입니다(한글 이름은 풀어서 줍니다). 목록·상세의 `folder`에 그대로 넣습니다.
+- `role`: `inbox`, `sent`(발송 사본을 넣고 `folder=sent`로 열리는 폴더), `drafts`, `trash`, `junk`, 그 밖은 `""`.
+- `selectable`이 false면 하위 폴더만 담는 폴더라 열 수 없습니다.
 
 보낸 메일함 목록은 `sender`가 나이므로 `to`를 보여 줍니다. `folder`에는 요청한 값(`sent`)이 그대로 오니, 상세와 첨부를 부를 때 그대로 넘깁니다. `uid`는 폴더마다 따로라 `folder`와 함께 써야 합니다.
 
@@ -278,7 +295,9 @@ Daum은 `imap.daum.net:993`(SSL), `smtp.daum.net:465`(SSL)입니다. Naver는 `i
     { "filename": "견적 요청서.pdf", "content_type": "application/pdf", "size": 482113 },
     { "filename": "회사소개서.pdf", "content_type": "application/pdf", "size": 1203311 }
   ],
-  "saved_to_sent": true
+  "saved_to_sent": true,
+  "sent_folder": "보낸편지함",
+  "sent_error": ""
 }
 ```
 
@@ -286,13 +305,19 @@ Daum은 `imap.daum.net:993`(SSL), `smtp.daum.net:465`(SSL)입니다. Naver는 `i
 
 보낸 메일은 메일 서버의 보낸편지함에 저장합니다(견적서·수리내역서·업무 대화 발송 포함). 서버가 이미 저장한 메일은 다시 넣지 않습니다. 저장에 실패해도 메일은 나간 것이라 응답은 200이고 `saved_to_sent`만 false입니다. 이때 다시 보내지 않고 "보냈지만 보낸 메일함에 저장하지 못했습니다"라고 안내합니다.
 
-#### 첨부 세 가지
+- `sent_folder`: 사본을 넣은 폴더 이름. 저장하지 못했으면 `""`.
+- `sent_error`: 저장하지 못한 이유. 저장했으면 `""`. 예: `보낸편지함을 찾을 수 없습니다.`, `메일 서버가 보낸편지함 저장을 거절했습니다.`
+- 보낸편지함은 서버의 `\Sent` 표시를 먼저 보고, 없으면 `보낸편지함`, `보낸메일함`, `Sent Messages`, `Sent`, `Sent Items`, `Sent Mail` 순으로 찾습니다(띄어쓰기·대소문자 무시, `INBOX.Sent`처럼 하위 폴더도). 첫 후보가 열리지 않거나 저장을 거절하면 다음 후보에 넣습니다.
+- 목록·상세·발송이 성공하면 계정의 지난 `last_error`를 지웁니다.
+
+#### 첨부 네 가지
 
 | 붙일 파일 | 방법 | 필요한 값 |
 |-----------|------|-----------|
 | 받은 메일의 첨부 | `attachments`에 `source: "mail"` | `uid`, `folder`(기본 `INBOX`), `part_id`. 메일 상세의 값 그대로 |
 | 회사 문서함 파일 | `attachments`에 `source: "document"` | `workspace_id`, `file_id`. 볼 수 있는 문서만 |
-| PC에서 고른 파일 | `POST /send/files`의 `files` | 파일 |
+| PC에서 고른 파일(앱 화면) | `POST /send/files`의 `files` | 파일 |
+| 업로드 링크로 올린 PC 파일 | `attachments`에 `source: "upload"` | `upload_key`(그 링크로 올린 파일 모두) 또는 `upload_id`(한 파일). 본인이 올린 것만 |
 
 받은 메일의 첨부는 서버가 메일함에서 직접 가져옵니다. 화면에서 내려받아 다시 올리지 않습니다.
 
@@ -311,19 +336,46 @@ await fetch("/api/v1/mail/send/files", { method: "POST", headers: { Authorizatio
 
 `Content-Type` 헤더는 직접 넣지 않습니다. 브라우저가 boundary와 함께 넣습니다. 올릴 파일이 없으면 `/send`를 씁니다.
 
+#### PC 파일 업로드 링크
+
+ChatGPT·Claude 같은 MCP 연결에서는 파일 바이트를 `/send/files`로 보낼 수 없어서, 메일 첨부용 임시 업로드 링크를 씁니다. 문서함에는 저장하지 않습니다. 앱 화면은 지금처럼 `/send/files`를 쓰면 됩니다.
+
+1. `POST /api/v1/mail/upload-link` (JWT, 본문 없음) → 201
+
+   ```json
+   {
+     "upload_key": "Qm3x8V2kT1aZ0pLs",
+     "url": "https://api.koc-erp.co.kr/media/mail-upload/<token>",
+     "direct_url": "https://api.koc-erp.co.kr/api/v1/mail-link/<token>/file",
+     "expires_in": 1800,
+     "keep_seconds": 86400,
+     "max_count": 20,
+     "max_total_bytes": 26214400
+   }
+   ```
+
+2. 사용자가 `url`을 브라우저로 열어 PC 파일을 고르거나, Claude가 `curl --fail-with-body -F 'file=@<파일>' '<direct_url>'`로 파일마다 올립니다. 로그인 대신 링크 서명을 확인하고, 링크는 30분 동안 씁니다.
+3. `GET /api/v1/mail/uploads?upload_key=...` (JWT)로 올라간 파일을 봅니다. 항목은 `id`, `upload_key`, `filename`, `content_type`, `size`, `created_at`, `expires_at`입니다.
+4. `POST /send`의 `attachments`에 `{"source": "upload", "upload_key": "..."}`를 넣습니다. 한 파일만이면 `{"source": "upload", "upload_id": 12}`입니다.
+
+- 한 링크로 20개, 합계 25MB까지 올립니다. 넘으면 업로드가 400입니다.
+- 올린 파일은 24시간 동안 붙일 수 있고, 지나면 저장소와 기록에서 지웁니다. 같은 파일을 그 안에 여러 번 보낼 수 있습니다.
+- 남의 파일이나 기한이 지난 파일은 404 `올린 파일을 찾을 수 없습니다. 올린 지 하루가 지났으면 다시 올려 주세요.`입니다.
+- 업무 대화 초안(`send_mail`)의 `payload.attachments`에서는 `upload_key` 하나가 파일마다 한 줄(`upload_id`, `filename`, `size`)로 풀려 나옵니다.
+
 #### 한도와 오류
 
-세 가지를 합쳐 최대 20개, 25MB입니다. 첨부를 하나라도 가져오지 못하면 메일을 보내지 않습니다.
+모두 합쳐 최대 20개, 25MB입니다. 첨부를 하나라도 가져오지 못하면 메일을 보내지 않습니다.
 
 | 상태 | 문구 | 경우 |
 |------|------|------|
 | 400 | `첨부는 20개까지 보낼 수 있습니다.` | 개수 초과 |
 | 400 | `첨부는 모두 합쳐 25MB까지 보낼 수 있습니다.` | 용량 초과 |
 | 400 | `메일 용량이 메일 서버의 한도를 넘었습니다. 첨부를 줄여 주세요.` | 25MB 이하여도 Daum·Naver가 거절 |
-| 400 | `메일 첨부는 uid와 part_id가 필요합니다.` / `문서 첨부는 workspace_id와 file_id가 필요합니다.` | 값 누락 |
-| 404 | `첨부를 찾을 수 없습니다.` / `메일을 찾을 수 없습니다.` / `문서를 찾을 수 없습니다.` | 없거나 볼 수 없는 파일 |
+| 400 | `메일 첨부는 uid와 part_id가 필요합니다.` / `문서 첨부는 workspace_id와 file_id가 필요합니다.` / `PC 파일 첨부는 upload_key나 upload_id가 필요합니다.` | 값 누락 |
+| 404 | `첨부를 찾을 수 없습니다.` / `메일을 찾을 수 없습니다.` / `문서를 찾을 수 없습니다.` / `올린 파일을 찾을 수 없습니다. …` | 없거나 볼 수 없는 파일 |
 | 422 | 검증 오류 | 모르는 `source`, 잘못된 `payload` JSON |
-| 502 | `문서 파일을 가져오지 못했습니다.` / `메일 발송에 실패했습니다.` | 저장소·메일 서버 오류 |
+| 502 | `문서 파일을 가져오지 못했습니다.` / `올린 파일을 가져오지 못했습니다.` / `메일 발송에 실패했습니다.` | 저장소·메일 서버 오류 |
 
 전달된 메일(`.eml`)은 `application/octet-stream` 파일로 붙습니다. 문서함 파일을 붙이면 그 문서의 발송 이력(`GET /api/v1/document/{workspace_id}/file/{file_id}/mail`)에 성공·실패가 남습니다. 이력의 받는 사람은 `to`와 `cc`이고 `bcc`는 남기지 않습니다.
 
@@ -337,13 +389,16 @@ await fetch("/api/v1/mail/send/files", { method: "POST", headers: { Authorizatio
 
 - `GET /api/v1/mail/account`
 - `GET /api/v1/mail/messages`
+- `GET /api/v1/mail/folders` (`mail_folders`)
 - `GET /api/v1/mail/messages/{uid}`. MCP 호출에서는 `html`·`text`가 빈 문자열이고 `body`와 `attachments`만 채웁니다.
-- `POST /api/v1/mail/send` (즉시 발송). `attachments`로 받은 메일 첨부와 문서함 파일을 붙이고, `in_reply_to`로 답장을 원본에 잇습니다
+- `POST /api/v1/mail/upload-link` (`mail_upload_link`), `GET /api/v1/mail/uploads` (`mail_uploads`). PC 파일을 문서함에 올리지 않고 메일에 붙입니다
+- `POST /api/v1/mail/send` (즉시 발송). `attachments`로 받은 메일 첨부, 문서함 파일, 업로드 링크로 올린 PC 파일을 붙이고, `in_reply_to`로 답장을 원본에 잇습니다
 
 열지 않는 것:
 
 - `PUT /account`, `PUT /account/notify`, `DELETE /account` (앱 비밀번호와 수신 범위 변경)
 - `GET /messages/{uid}/attachments/{part_id}`, `POST /send/files` (파일 바이트)
+- `/api/v1/mail-link/...` (로그인 없이 링크 서명으로 여는 업로드 경로)
 - `POST /messages/{uid}/reply-draft` (연결한 AI가 직접 씁니다)
 
 ## 구현 체크리스트

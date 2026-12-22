@@ -5,7 +5,7 @@ audience: frontend
 
 # 결재 신청·대기·승인
 
-휴가, 야근, 출장, 지출, 구매 신청을 한곳에서 올리고, 대기 건을 모아 보고, 승인·반려합니다. 인증은 기존 JWT입니다. 경로 앞부분은 `/api/v1/approval`입니다.
+휴가, 야근, 출장, 지출, 구매 신청을 한곳에서 올리고, 대기 건을 모아 보고, 승인·반려합니다. 승인된 출장은 신청자가 취소 요청을 보낼 수 있습니다([출장 취소](#출장-취소)). 인증은 기존 JWT입니다. 경로 앞부분은 `/api/v1/approval`입니다.
 
 신청 행은 각 데이터베이스(`leave`, `attendance`, `trip`, `expense_request`, `purchase_request`)에 그대로 저장됩니다. 표에서 직접 쓰는 기존 방식도 같은 저장 규칙을 탑니다.
 
@@ -90,11 +90,11 @@ audience: frontend
 
 | 필드 | 설명 |
 |------|------|
-| `kind` | `leave`, `overtime`, `trip`, `expense`, `purchase` |
+| `kind` | `leave`, `overtime`, `trip`, `trip_cancel`(승인된 출장의 취소 요청), `expense`, `purchase` |
 | `record_id` | 결정할 레코드 id. 야근은 근무 기록 행입니다 |
 | `employee` | 신청자 임직원 행 |
-| `requested_at` | 신청 시각. 야근은 근무 기록의 마지막 수정 시각입니다 |
-| `values` | 종류별 요약. 휴가 `leave_type, start_date, end_date, days, reason` / 야근 `work_date, check_in, check_out, overtime_minutes, overtime_reason` / 출장 `destination, period, purpose, estimated_cost` / 지출 `amount, spent_on, reason` / 구매 `item, quantity, amount, vendor, needed_on, reason` |
+| `requested_at` | 신청 시각. 야근과 출장 취소는 그 행의 마지막 수정 시각입니다 |
+| `values` | 종류별 요약. 휴가 `leave_type, start_date, end_date, days, reason` / 야근 `work_date, check_in, check_out, overtime_minutes, overtime_reason` / 출장 `destination, period, purpose, estimated_cost` / 출장 취소 `destination, period, purpose, cancel_reason` / 지출 `amount, spent_on, reason` / 구매 `item, quantity, amount, vendor, needed_on, reason` |
 
 - 관리자·소유자는 워크스페이스 전체, 멤버는 본인 대기 건만 받습니다(`is_manager`로 구분).
 - 최근 신청 순으로 100건까지입니다.
@@ -136,6 +136,99 @@ audience: frontend
 - 휴가·출장·지출·구매의 반려 알림 문구 끝에 ` 사유: …`가 붙고, `metadata.reason`에도 들어갑니다. 사유가 없으면 둘 다 없습니다. 야근 결정에는 지금도 신청자 알림이 없습니다.
 - 칸은 시드를 다시 돌리거나 해당 데이터베이스의 첫 저장·결정 때 자동으로 붙습니다.
 
+## 출장 취소
+
+출장 상세 화면에 취소 버튼을 둡니다. 누가 어떤 출장을 누르느냐에 따라 바로 취소되거나, 관리자에게 취소 요청이 갑니다.
+
+| 출장 상태 | 신청자(멤버) | 관리자·소유자 |
+|-----------|--------------|---------------|
+| 대기 | 바로 취소 | 바로 취소 |
+| 승인 | **취소 요청** → 관리자가 승인하면 취소 | 바로 취소 |
+| 반려 · 취소 · 복귀 처리됨 | 취소 불가(409) | 취소 불가(409) |
+
+- 취소되면 `approval_status`가 `취소`가 됩니다. 출장 승인상태 선택지에 `취소`가 더해졌습니다.
+- 취소된 출장은 근태의 오늘 출장(`attendance/today`의 `trip`)에서 빠지고, 같은 날 출장을 다시 신청할 수 있습니다.
+- 멤버는 취소된 출장을 고칠 수 없습니다(403 `취소된 출장 신청은 수정할 수 없습니다.`). 관리자는 표에서 고칠 수 있습니다.
+
+### 새로 생기는 칸 (`trip`)
+
+첫 저장·결정·취소 때 자동으로 붙습니다.
+
+| 칸 | slug | 값 |
+|----|------|----|
+| 취소요청 | `cancel_status` | 비어 있음(요청 없음), `대기`, `승인`, `반려` |
+| 취소사유 | `cancel_reason` | 신청자가 적은 사유 |
+| 취소반려사유 | `cancel_reject_reason` | 관리자가 취소 요청을 반려한 사유 |
+
+세 칸은 취소 API로만 바뀝니다. 멤버가 표나 MCP 일반 수정으로 바꾸면 403입니다.
+
+### 취소 상태 `GET /trip/{record_id}/cancel?workspace_id=1`
+
+상세 화면을 열 때 불러 버튼과 결과 표시를 정합니다. 신청자와 관리자·소유자만 볼 수 있습니다(그 밖에는 403).
+
+```json
+{
+  "record_id": 501,
+  "title": "2026.12.28 이멤버 광주",
+  "result": "",
+  "approval_status": "승인",
+  "cancel_status": "반려",
+  "cancel_reason": "고객사 일정 연기",
+  "cancel_reject_reason": "이미 예약 완료",
+  "cancel_mode": "request",
+  "blocked_reason": ""
+}
+```
+
+| `cancel_mode` | 버튼 |
+|---------------|------|
+| `cancel` | `출장 취소`: 누르면 바로 취소됩니다 |
+| `request` | `취소 요청`: 관리자 승인 뒤 취소된다고 안내합니다 |
+| `""` | 버튼을 숨기거나 막고 `blocked_reason`을 보여 줍니다 |
+
+`blocked_reason` 문구는 `이미 취소된 출장입니다.`, `반려된 출장은 취소할 수 없습니다.`, `복귀 처리된 출장은 취소할 수 없습니다.`, `이미 취소 요청을 보냈습니다. 관리자 처리를 기다려 주세요.` 중 하나입니다.
+
+취소 요청 결과는 `cancel_status`로 보여 주세요.
+
+| `cancel_status` | 표시 예 |
+|-----------------|---------|
+| `대기` | 취소 요청 중 · 관리자 확인을 기다립니다 |
+| `승인` | 취소됨 (`approval_status`도 `취소`) |
+| `반려` | 취소 요청 반려 · `cancel_reject_reason` · 출장은 승인 그대로. 다시 요청할 수 있습니다 |
+
+### 취소·취소 요청 `POST /trip/{record_id}/cancel`
+
+```json
+{"workspace_id": 1, "reason": "고객사 일정 연기"}
+```
+
+응답은 위 상태와 같은 모양이고 `result`가 채워집니다.
+
+- `result: "cancelled"`: 바로 취소됐습니다. 관리자가 남의 출장을 취소했으면 신청자에게 알림이 갑니다(`출장 신청이 취소되었습니다. (건명) 사유: …`).
+- `result: "requested"`: 취소 요청을 보냈습니다. `cancel_status`가 `대기`가 되고 관리자·소유자에게 `OOO님이 출장 취소 요청을 올렸습니다.` 알림이 갑니다.
+- `reason`은 선택이고 500자 이하입니다. 다시 요청하면 지난 `cancel_reject_reason`은 지웁니다.
+- 관리자가 대기 중인 취소 요청이 있는 출장을 바로 취소하면 요청도 `승인`으로 닫히고, 신청자가 적은 `cancel_reason`은 그대로 둡니다.
+
+| 상태 | 뜻 |
+|------|----|
+| 403 | 본인 출장도 아니고 관리자·소유자도 아님 |
+| 404 | 출장 데이터베이스나 레코드가 없음 |
+| 409 | 이미 취소·반려·복귀 처리됨, 또는 취소 요청이 대기 중 |
+
+### 관리자 처리
+
+취소 요청은 [대기 목록](#대기-목록-get-pendingworkspace_id1)에 `kind: "trip_cancel"`, `kind_label: "출장 취소"`로 나옵니다. 같은 `POST /decide`로 처리합니다.
+
+```json
+{"workspace_id": 1, "kind": "trip_cancel", "record_id": 501, "decision": "반려", "reason": "이미 예약 완료"}
+```
+
+- 승인: `cancel_status`=`승인`, `approval_status`=`취소`. 신청자에게 `출장 취소 요청이 승인되었습니다. (건명)` 알림이 갑니다.
+- 반려: `cancel_status`=`반려`, `approval_status`는 `승인` 그대로, `reason`은 `cancel_reject_reason`에 저장됩니다. 알림 끝에 ` 사유: …`가 붙습니다.
+- 응답의 `status`는 취소 요청의 상태, `reject_reason`은 `cancel_reject_reason`입니다.
+- 알림 `metadata`는 `{"kind": "approval_decision", "workspace_id", "record_id", "database_slug": "trip", "decision", "approval_kind": "trip_cancel", "reason"?}`입니다. 누르면 출장 상세로 보내 주세요.
+- 대시보드 `forms`에 대기 중인 취소 요청이 더해지고 `breakdown.trip_cancel`로 나뉩니다([dashboard_frontend.md](dashboard_frontend.md)).
+
 ## MCP와의 관계
 
-MCP(ChatGPT, Claude, Hermes)에서는 `trip_request`·`expense_request`·`purchase_request`·`approval_pending`·`approval_decide` 도구가 이 API를 부릅니다. 활동 기록의 출처는 `mcp`로 남습니다. MCP의 일반 레코드 수정으로는 승인상태를 바꿀 수 없고, 관리자 결정은 `approval_decide`로만 합니다.
+MCP(ChatGPT, Claude, Hermes)에서는 `trip_request`·`trip_cancel`·`trip_cancel_status`·`expense_request`·`purchase_request`·`approval_pending`·`approval_decide` 도구가 이 API를 부릅니다. 활동 기록의 출처는 `mcp`로 남습니다. MCP의 일반 레코드 수정으로는 승인상태를 바꿀 수 없고, 관리자 결정은 `approval_decide`로만 합니다.

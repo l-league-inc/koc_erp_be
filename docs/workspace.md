@@ -160,14 +160,18 @@ kind: read 조회, write 본인 범위 추가·수정, decide 관리자 결정(d
 | `leave_balance`, `leave_balances`, `leave_preview`, `leave_policy`, `leave_grants` | `GET /api/v1/leave/...` | read | `leave_balances`는 관리자 |
 | `leave_request` | `POST /api/v1/leave/request` | write | 본인, 대기 |
 | `trip_request`, `expense_request`, `purchase_request` | `POST /api/v1/approval/trip`, `/expense`, `/purchase` | write | 본인, 대기 |
+| `trip_cancel` | `POST /api/v1/approval/trip/{record_id}/cancel` | write | 본인 출장. 대기면 바로 취소, 승인이면 관리자 승인을 받는 취소 요청. 관리자는 바로 취소 |
+| `trip_cancel_status` | `GET /api/v1/approval/trip/{record_id}/cancel` | read | 승인상태·취소 요청 결과(대기·승인·반려와 반려 사유) |
 | `approval_pending` | `GET /api/v1/approval/pending` | read | 관리자 전체, 멤버 본인 |
 | `approval_decide` | `POST /api/v1/approval/decide` | decide | 관리자·소유자 |
 | `workbot_list`, `workbot_stats`, `workbot_runs` | `GET /api/v1/workbot...` | read | |
 | `workbot_create`, `workbot_update`, `workbot_run`, `workbot_run_confirm` | `/api/v1/workbot...` | write | 수정·실행·확정은 만든 사람이나 관리자 |
 | `document_spaces`, `document_folders`, `document_files`, `document_search`, `document_get`, `document_mail_history`, `document_download` | `/api/v1/document/{workspace_id}/...` | read | 개인 문서함은 본인만 |
 | `document_upload_attachment`, `document_save_text`, `document_upload_link`, `document_upload`, `document_register` | `POST /api/v1/document/{workspace_id}/attachment`, `/text`, `/upload-link`, `/upload`, `/file` | write | 미디어 올리기. `attachment`는 ChatGPT 전용(첨부·만든 파일), Claude가 만든 파일은 `/upload-link`의 `direct_url`. 덮어쓰기 없음 |
-| `mail_accounts`, `mail_list`, `mail_get` | `GET /api/v1/mail/...` | read | 본인 계정 |
-| `mail_send` | `POST /api/v1/mail/send` | send | 확인 후 한 번. 받은 메일 첨부·문서함 파일을 붙이고 답장을 원본에 이을 수 있음 |
+| `mail_accounts`, `mail_list`, `mail_folders`, `mail_get` | `GET /api/v1/mail/...` | read | 본인 계정 |
+| `mail_upload_link` | `POST /api/v1/mail/upload-link` | write | PC 파일을 메일 첨부용으로 잠시 올리는 링크. 문서함에 저장하지 않고 24시간 뒤 지움 |
+| `mail_uploads` | `GET /api/v1/mail/uploads` | read | 그 링크로 올린 파일 |
+| `mail_send` | `POST /api/v1/mail/send` | send | 확인 후 한 번. 받은 메일 첨부·문서함 파일·올린 PC 파일을 붙이고 답장을 원본에 이을 수 있음 |
 | `estimate_draft`, `estimate_from_instruction`, `estimate_pdf` | `POST /api/v1/estimate/documents/.../json` | write | 레코드 저장 없음 |
 | `estimate_send` | `POST /api/v1/estimate/documents/send` | send | 확인 후 한 번 |
 | `repair_draft`, `repair_from_instruction` | `POST /api/v1/repair/documents/.../json` | write | 저장과 재고 변경 없음 |

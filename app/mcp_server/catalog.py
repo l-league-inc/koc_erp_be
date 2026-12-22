@@ -220,6 +220,29 @@ TOOLS: tuple[ToolDef, ...] = (
         note="본인 출장을 신청합니다. 상태는 대기이고 관리자가 approval_decide로 결정합니다.",
     ),
     ToolDef(
+        "trip_cancel",
+        "POST",
+        "/api/v1/approval/trip/{record_id}/cancel",
+        "write",
+        note=(
+            "본인 출장을 취소합니다. record_id는 출장(trip) 데이터베이스 레코드 id입니다. "
+            "대기 중이면 바로 취소(result cancelled)되고, 승인된 출장이면 관리자에게 취소 요청(result requested)이 갑니다. "
+            "관리자·소유자는 승인된 출장도 바로 취소합니다. 부르기 전에 어떤 출장인지(건명·기간)와 사유를 사용자에게 확인합니다. "
+            "취소 요청의 처리 결과는 trip_cancel_status로 확인합니다."
+        ),
+    ),
+    ToolDef(
+        "trip_cancel_status",
+        "GET",
+        "/api/v1/approval/trip/{record_id}/cancel",
+        "read",
+        note=(
+            "출장의 승인상태와 취소 요청 처리 결과입니다. cancel_status가 대기면 관리자 확인 중, 승인이면 취소됨, "
+            "반려면 출장이 승인 그대로이고 cancel_reject_reason이 반려 사유입니다. "
+            "cancel_mode가 cancel이면 trip_cancel이 바로 취소, request면 취소 요청이 되고, 빈 문자열이면 blocked_reason을 알려 줍니다."
+        ),
+    ),
+    ToolDef(
         "expense_request",
         "POST",
         "/api/v1/approval/expense",
@@ -343,9 +366,53 @@ TOOLS: tuple[ToolDef, ...] = (
     ),
     # 메일
     ToolDef("mail_accounts", "GET", "/api/v1/mail/account", "read"),
-    ToolDef("mail_list", "GET", "/api/v1/mail/messages", "read"),
+    ToolDef(
+        "mail_list",
+        "GET",
+        "/api/v1/mail/messages",
+        "read",
+        note="보낸편지함은 folder=sent입니다. 다른 폴더는 mail_folders의 name을 그대로 넣습니다.",
+    ),
+    ToolDef(
+        "mail_folders",
+        "GET",
+        "/api/v1/mail/folders",
+        "read",
+        note="role이 sent인 폴더가 보낸 메일 사본을 넣는 보낸편지함입니다. 메일함 폴더를 열 수 없다는 오류가 나면 먼저 부릅니다.",
+    ),
     ToolDef("mail_get", "GET", "/api/v1/mail/messages/{uid}", "read"),
-    ToolDef("mail_send", "POST", "/api/v1/mail/send", "send"),
+    ToolDef(
+        "mail_upload_link",
+        "POST",
+        "/api/v1/mail/upload-link",
+        "write",
+        note=(
+            "사용자 PC의 파일(스캔본, hwp, pdf 등)을 메일에 붙일 때 씁니다. 문서함에는 저장하지 않고 24시간 뒤 지웁니다. "
+            "Claude가 사용자 컴퓨터의 파일을 읽고 명령을 실행할 수 있으면 파일마다 "
+            "curl --fail-with-body -F 'file=@<파일>' '<direct_url>'로 바로 올립니다. "
+            "그럴 수 없으면 url을 마크다운 링크로 보여 주고 PC에서 파일을 고른 뒤 알려 달라고 합니다. 링크는 30분 동안 씁니다. "
+            "올린 뒤 mail_uploads로 파일 이름을 확인하고 mail_send의 attachments에 {source: upload, upload_key}로 붙입니다. "
+            "링크가 있으면 누구나 그 메일에 붙을 파일을 올릴 수 있으니 본인에게만 보여 줍니다."
+        ),
+    ),
+    ToolDef(
+        "mail_uploads",
+        "GET",
+        "/api/v1/mail/uploads",
+        "read",
+        note="mail_upload_link로 올린 파일입니다. 보내기 전에 붙을 파일 이름과 크기를 사용자에게 보여 줍니다.",
+    ),
+    ToolDef(
+        "mail_send",
+        "POST",
+        "/api/v1/mail/send",
+        "send",
+        note=(
+            "attachments: 받은 메일의 첨부는 source mail(uid, folder, part_id), 문서함 파일은 source document(workspace_id, file_id), "
+            "PC 파일은 mail_upload_link로 올린 뒤 source upload(upload_key, 파일 하나만이면 upload_id)입니다. "
+            "결과의 saved_to_sent가 false면 sent_error를 그대로 알려 줍니다. 메일은 이미 나갔으니 다시 보내지 않습니다."
+        ),
+    ),
     # 견적
     ToolDef("estimate_draft", "POST", "/api/v1/estimate/documents/json", "write"),
     ToolDef(

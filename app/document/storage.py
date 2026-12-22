@@ -188,6 +188,14 @@ def upload_bytes(content: bytes, object_key: str, content_type: str) -> None:
         raise HttpError(502, "저장소에 파일을 올리지 못했습니다.") from None
 
 
+def delete_object(object_key: str) -> None:
+    """저장소의 파일 하나를 지웁니다. 없는 파일을 지워도 오류가 아닙니다."""
+    try:
+        get_s3_client().delete_object(Bucket=_bucket(), Key=object_key)
+    except (BotoCoreError, ClientError):
+        raise HttpError(502, "저장소에서 파일을 지우지 못했습니다.") from None
+
+
 def download_to_temp(object_key: str, suffix: str) -> str:
     handle = tempfile.NamedTemporaryFile(delete=False, suffix=suffix[:16])
     path = handle.name

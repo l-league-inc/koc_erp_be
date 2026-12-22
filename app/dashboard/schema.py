@@ -29,6 +29,7 @@ class FormsBreakdownSchema(Schema):
     leave: int = Field(description="승인 대기 휴가")
     expense: int = Field(description="승인 대기 지출 신청서")
     trip: int = Field(0, description="승인 대기 출장 신청")
+    trip_cancel: int = Field(0, description="승인 대기 출장 취소 요청")
 
 
 class PendingItemSchema(Schema):

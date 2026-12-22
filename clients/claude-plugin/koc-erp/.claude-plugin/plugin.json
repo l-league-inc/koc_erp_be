@@ -1,6 +1,6 @@
 {
   "name": "koc-erp",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "description": "KOC ERP 출퇴근, 휴가·출장·지출·구매 신청, 결재, 워크스페이스, 미디어(회사 문서) 올리기·받기, 메일, 견적서를 Claude Code에서 씁니다. 처음 쓸 때 KOC ERP 계정으로 로그인합니다.",
   "author": {
     "name": "KOC ERP"

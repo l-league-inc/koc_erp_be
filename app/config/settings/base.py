@@ -183,6 +183,8 @@ USE_TZ = False
 # 워크봇 예약 실행기. 서버 프로세스 안에서 돌릴지(railway에서만 기본 켬)와 확인 주기(초).
 WORKBOT_SCHEDULER_ENABLED = False
 WORKBOT_SCHEDULER_INTERVAL = 30
+# 워크봇 대화방에서 시작한 실행을 서버 스레드로 돌릴지. 끄면 요청 안에서 끝까지 실행합니다(테스트).
+WORKBOT_RUN_IN_BACKGROUND = True
 
 # 받은편지함 도착 알림. 서버 프로세스가 이 주기(초)마다 새 메일을 확인합니다.
 MAIL_WATCH_ENABLED = True

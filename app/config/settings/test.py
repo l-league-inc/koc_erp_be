@@ -6,6 +6,9 @@ TESTING = True
 # 테스트가 ASGI를 불러도 받은편지함을 확인하지 않습니다.
 MAIL_WATCH_ENABLED = False
 
+# 테스트 트랜잭션 안의 실행 기록은 다른 스레드 연결에서 보이지 않으므로 요청 안에서 실행합니다.
+WORKBOT_RUN_IN_BACKGROUND = False
+
 # Redis 설정 변경
 REDIS_TEST_DB = 1  # 테스트용 Redis 데이터베이스 인덱스
 

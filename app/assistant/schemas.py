@@ -215,6 +215,32 @@ class WorkbotDraftResponseSchema(Schema):
     spec: dict[str, Any]
 
 
+class WorkbotResultColumnSchema(Schema):
+    key: str
+    label: str
+
+
+class WorkbotFollowUpSchema(Schema):
+    """실행 결과 뒤에 버튼 하나로 이어서 할 레코드 만들기입니다."""
+
+    label: str
+    kind: str
+    database_id: int
+    database_slug: str
+    title: str
+    values: dict[str, Any]
+    done: bool = False
+    record_id: Optional[int] = None
+
+
+class WorkbotRunResultSchema(Schema):
+    summary: str = ""
+    columns: list[WorkbotResultColumnSchema] = []
+    items: list[dict[str, Any]] = []
+    needs_review: bool = False
+    follow_ups: list[WorkbotFollowUpSchema] = []
+
+
 class WorkbotRunResponseSchema(Schema):
     id: int
     workbot_id: int
@@ -222,7 +248,47 @@ class WorkbotRunResponseSchema(Schema):
     summary: str
     record_ids: list
     payload: dict
+    step_total: int = 0
+    step_index: int = 0
+    step_name: str = ""
+    result: WorkbotRunResultSchema = WorkbotRunResultSchema()
     created_at: datetime
+
+
+class WorkbotFollowUpRunSchema(Schema):
+    """비워 두면 제안된 제목·값 그대로 만듭니다."""
+
+    title: Optional[str] = None
+    values: Optional[dict[str, Any]] = None
+
+
+class WorkbotChatCreateSchema(Schema):
+    workspace_id: int
+    content: str
+    model: str = ""
+
+
+class WorkbotChatMessageSchema(Schema):
+    id: int
+    workspace_id: int
+    role: str
+    content: str
+    decision: str
+    workbot_id: Optional[int] = None
+    run_id: Optional[int] = None
+    draft: Optional[WorkbotDraftResponseSchema] = None
+    run: Optional[WorkbotRunResponseSchema] = None
+    created_at: datetime
+
+
+class WorkbotChatSendResponseSchema(Schema):
+    user_message: WorkbotChatMessageSchema
+    reply: WorkbotChatMessageSchema
+
+
+class WorkbotChatListSchema(Schema):
+    messages: list[WorkbotChatMessageSchema]
+    next_before_id: Optional[int] = None
 
 
 class WorkbotStatsResponseSchema(Schema):

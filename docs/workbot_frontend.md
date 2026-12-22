@@ -80,7 +80,7 @@ audience: frontend
 
 봇 항목은 `id`, `workspace_id`, `owner_id`, `name`, `description`, `instruction`, `spec`, `schedule`, `enabled`, `database_slug`, `estimated_minutes`, `next_run_at`, `last_run_at`, `created_at`, `updated_at`입니다. 생성 본문도 같은 필드에서 `id`와 실행 시각을 뺍니다. `workspace_id`와 `database_slug`는 생성에 필요합니다. 초안 요청은 `workspace_id`, `instruction`, `model`입니다. `model`을 비우면 `GET /api/v1/agent/model`에 저장된 선택을 쓰고, 값을 넣으면 그 초안에 쓰며 선택도 바꿉니다. 초안 응답은 `name`, `description`, `instruction`, `database_slug`, `schedule`, `estimated_minutes`, `spec`이고 저장되지 않습니다.
 
-실행 항목은 `id`, `workbot_id`, `status`(`success`/`waiting`/`failed`), `summary`, `record_ids`, `payload`, `created_at`입니다. 통계는 `active_count`, `month_run_count`, `success_rate`, `saved_minutes`입니다.
+실행 항목은 `id`, `workbot_id`, `status`(`running`/`success`/`waiting`/`failed`), `summary`, `record_ids`, `payload`, `step_total`, `step_index`, `step_name`, `result`, `created_at`입니다. `running`과 진행 단계, 구조화한 결과(`result`)는 새 대화형 화면용으로 늘어난 필드이고 [workbot_chat_frontend.md](workbot_chat_frontend.md)에 있습니다. 통계는 `active_count`, `month_run_count`, `success_rate`, `saved_minutes`이고 `running`은 세지 않습니다.
 
 절약 시간은 봇의 `estimated_minutes`에 이번 달 성공 횟수를 곱한 값입니다. 사이드바 뱃지는 `active_count`입니다. 알림의 읽지 않은 개수와는 다릅니다.
 

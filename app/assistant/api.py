@@ -25,8 +25,12 @@ from assistant.schemas import (
     SkillCreateSchema,
     SkillResponseSchema,
     SkillUpdateSchema,
+    WorkbotChatCreateSchema,
+    WorkbotChatListSchema,
+    WorkbotChatSendResponseSchema,
     WorkbotDraftResponseSchema,
     WorkbotDraftSchema,
+    WorkbotFollowUpRunSchema,
     WorkbotResponseSchema,
     WorkbotRunResponseSchema,
     WorkbotStatsResponseSchema,
@@ -43,12 +47,15 @@ from assistant.workbot import (
     create_workbot,
     delete_workbot,
     draft_workbot,
+    get_run_detail,
     list_runs,
     list_workbots,
+    run_follow_up,
     run_workbot_by_id,
     update_workbot,
     workbot_stats,
 )
+from assistant.workbot_chat import list_messages, send_message as send_chat_message
 
 agent_router = Router(tags=["Agent"])
 workbot_router = Router(tags=["Workbot"])
@@ -273,6 +280,82 @@ async def workbot_stats_api(request):
 )
 async def list_run_api(request, workbot_id: int | None = Query(None)):
     return await sync_to_async(list_runs)(request.auth, workbot_id)
+
+
+@workbot_router.get(
+    "/run/{run_id}",
+    summary="[C] 워크봇 실행 상세 조회",
+    description=(
+        "실행 하나의 상태, 진행 단계(step_total, step_index, step_name), 구조화한 결과(result)를 조회합니다. "
+        "status가 running이면 실행 중이고 단계가 계속 바뀝니다."
+    ),
+    response=WorkbotRunResponseSchema,
+    auth=jwt_auth,
+)
+async def get_run_api(request, run_id: int):
+    return await sync_to_async(get_run_detail)(request.auth, run_id)
+
+
+@workbot_router.post(
+    "/run/{run_id}/follow-up/{index}",
+    summary="[C] 워크봇 후속 동작 실행",
+    description=(
+        "실행 결과 result.follow_ups의 index번째(0부터) 레코드 만들기를 실행합니다. "
+        "title·values를 보내면 제안 값 대신 그 값으로 만듭니다. 한 번만 실행되고, "
+        "만든 사람이나 관리자만 할 수 있습니다."
+    ),
+    response=WorkbotRunResponseSchema,
+    auth=jwt_auth,
+)
+async def run_follow_up_api(request, run_id: int, index: int, payload: WorkbotFollowUpRunSchema):
+    return await sync_to_async(run_follow_up)(
+        request.auth,
+        run_id,
+        index,
+        _dump(payload, exclude_unset=True),
+        activity_source(request),
+    )
+
+
+@workbot_router.post(
+    "/chat",
+    summary="[C] 워크봇 대화 보내기",
+    description=(
+        "문장을 저장하고 맞는 처리를 정해 워크봇 답을 저장합니다. decision은 run(기존 봇 지금 실행), "
+        "select(기존 봇 안내), draft(새 봇 초안), reply(답만) 중 하나입니다. run이면 실행이 running으로 "
+        "먼저 돌아오므로 GET /run/{run_id}로 단계와 결과를 확인합니다."
+    ),
+    response={201: WorkbotChatSendResponseSchema},
+    auth=jwt_auth,
+)
+async def send_chat_api(request, payload: WorkbotChatCreateSchema):
+    result = await sync_to_async(send_chat_message)(
+        request.auth,
+        payload.workspace_id,
+        payload.content,
+        payload.model,
+        activity_source(request),
+    )
+    return 201, result
+
+
+@workbot_router.get(
+    "/chat",
+    summary="[C] 워크봇 대화 기록 조회",
+    description=(
+        "내 워크봇 대화를 최근 순으로 조회합니다. next_before_id를 before_id로 넘기면 그 이전 메시지를 "
+        "이어 받습니다. limit는 1~100이고 기본 30입니다."
+    ),
+    response=WorkbotChatListSchema,
+    auth=jwt_auth,
+)
+async def list_chat_api(
+    request,
+    workspace_id: int | None = Query(None),
+    before_id: int | None = Query(None),
+    limit: int = Query(30),
+):
+    return await sync_to_async(list_messages)(request.auth, workspace_id, before_id, limit)
 
 
 @workbot_router.post(

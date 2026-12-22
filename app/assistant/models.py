@@ -196,6 +196,7 @@ class WorkbotRun(CommonModel):
     """워크봇 실행 결과입니다."""
 
     class Status(models.TextChoices):
+        RUNNING = ("running", "실행 중")
         SUCCESS = ("success", "성공")
         WAITING = ("waiting", "확인 대기")
         FAILED = ("failed", "실패")
@@ -210,6 +211,78 @@ class WorkbotRun(CommonModel):
     summary = models.TextField(blank=True, default="", help_text="요약")
     record_ids = models.JSONField(default=list, help_text="연결된 레코드")
     payload = models.JSONField(default=dict, blank=True, help_text="확인 대기 내용")
+    step_total = models.PositiveSmallIntegerField(default=0, help_text="전체 단계 수")
+    step_index = models.PositiveSmallIntegerField(
+        default=0,
+        help_text="지금 단계 순번(1부터). 0은 시작 전, 끝나면 전체 단계 수",
+    )
+    step_name = models.CharField(max_length=100, blank=True, default="", help_text="지금 단계 이름")
+    result = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="구조화한 결과 {summary, columns, items, needs_review, follow_ups}",
+    )
 
     def __str__(self) -> str:
         return f"{self.workbot_id}:{self.status}"
+
+
+class WorkbotChatMessage(CommonModel):
+    """워크봇 대화방 메시지입니다. 사용자·워크스페이스마다 따로 쌓입니다."""
+
+    class Role(models.TextChoices):
+        USER = ("user", "사용자")
+        ASSISTANT = ("assistant", "워크봇")
+
+    class Decision(models.TextChoices):
+        RUN = ("run", "기존 워크봇 실행")
+        SELECT = ("select", "기존 워크봇 안내")
+        DRAFT = ("draft", "새 워크봇 초안")
+        REPLY = ("reply", "답만 함")
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="workbot_chat_messages",
+        help_text="대화방 주인",
+    )
+    workspace = models.ForeignKey(
+        "workspace.Workspace",
+        on_delete=models.CASCADE,
+        related_name="workbot_chat_messages",
+        help_text="워크스페이스",
+    )
+    role = models.CharField(max_length=20, choices=Role.choices, help_text="역할")
+    content = models.TextField(help_text="본문")
+    decision = models.CharField(
+        max_length=20,
+        choices=Decision.choices,
+        blank=True,
+        default="",
+        help_text="워크봇 답의 처리. 사용자 메시지는 비어 있음",
+    )
+    workbot = models.ForeignKey(
+        Workbot,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="chat_messages",
+        help_text="고른 워크봇",
+    )
+    run = models.ForeignKey(
+        WorkbotRun,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="chat_messages",
+        help_text="이 메시지로 시작한 실행",
+    )
+    draft = models.JSONField(null=True, blank=True, help_text="새 워크봇 초안(저장 전)")
+
+    class Meta(CommonModel.Meta):
+        indexes = [
+            models.Index(fields=["user", "workspace", "id"], name="workbot_chat_user_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.user_id}:{self.role}"

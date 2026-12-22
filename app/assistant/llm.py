@@ -453,6 +453,15 @@ def _anthropic_text(model_id: str, messages: list[dict[str, Any]]) -> str:
     return result["content"]
 
 
+def parse_json_object(text: str) -> dict[str, Any] | None:
+    """모델 답에서 JSON 객체 하나를 꺼냅니다. 객체로 읽히지 않으면 None입니다."""
+    try:
+        parsed = _parse_json(text)
+    except (TypeError, ValueError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
 def _parse_json(text: str) -> Any:
     cleaned = (text or "").strip()
     if cleaned.startswith("```"):

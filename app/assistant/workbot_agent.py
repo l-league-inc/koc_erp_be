@@ -1,6 +1,8 @@
 """워크봇 `agent` 동작: 예약 시각마다 저장된 지시를 모델이 도구로 수행합니다."""
 
 import json
+import logging
+from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -8,7 +10,7 @@ from typing import Any
 from django.utils import timezone
 from ninja.errors import HttpError
 
-from assistant import llm
+from assistant import llm, workbot_result
 from assistant.agent import _TOOLS as _AGENT_TOOLS
 from assistant.models import Workbot
 from assistant.web_search import TOOL as _WEB_SEARCH_TOOL
@@ -29,7 +31,21 @@ from workspace.utils import (
     update_record,
 )
 
+logger = logging.getLogger("django")
+
 MAX_ROUNDS = 12
+# 실행 진행 단계에 보여 줄 도구 이름입니다.
+TOOL_STEP_NAMES = {
+    "list_members": "멤버 확인",
+    "list_databases": "영역 확인",
+    "get_database_schema": "영역 속성 확인",
+    "query_records": "레코드 조회",
+    "search_documents": "문서 검색",
+    "get_document": "문서 읽기",
+    "web_search": "웹 검색",
+    "create_record": "레코드 만들기",
+    "update_record": "레코드 고치기",
+}
 _READ_TOOLS = {
     "list_members",
     "list_databases",
@@ -138,7 +154,7 @@ def _system_prompt(bot: Workbot, owner, spec: dict[str, Any]) -> str:
     )
     return (
         "당신은 KOC 워크봇입니다. 예약된 시각에 자동으로 실행되며 사용자에게 되물을 수 없습니다. "
-        "아래 지시를 도구로 끝까지 수행하고, 마지막에 한 일을 한국어 한두 문장으로 요약해 답합니다. "
+        "아래 지시를 도구로 끝까지 수행하고, 마지막 답은 규칙 끝에 적은 JSON 객체 하나로만 씁니다. "
         "사용자에게 보이는 모든 문장은 한국어입니다.\n"
         f"워크봇 이름: {bot.name}\n"
         f"지시: {bot.instruction or bot.description or bot.name}\n"
@@ -163,6 +179,17 @@ def _system_prompt(bot: Workbot, owner, spec: dict[str, Any]) -> str:
         "- 검색어는 400자 이하로 짧게 쓰고, 조건이 많으면 여러 번 나눕니다.\n"
         "- 보고서 본문에는 찾은 항목의 제목, 요지, 출처 URL을 넣습니다. "
         "검색 결과가 없으면 없다고 적고 공고를 만들지 않습니다.\n"
+        "- 도구 호출을 모두 마치면 마지막 답은 JSON 객체 하나로만 씁니다. "
+        "키는 summary, columns, items, needs_review, follow_ups입니다.\n"
+        "- summary는 한 일과 결과를 한국어 한두 문장으로 씁니다.\n"
+        "- items는 결과를 표로 보여 줄 항목 배열이고 columns는 그 표의 열 "
+        "[{\"key\":\"item\",\"label\":\"품목\"}]입니다. 항목의 키는 columns의 key를 쓰고, "
+        "레코드에서 온 항목에는 record_id를 넣습니다. 보여 줄 항목이 없으면 둘 다 빈 배열입니다.\n"
+        "- needs_review는 사람이 결과를 보고 판단하거나 조치해야 하면(예: 재고가 기준보다 적음) true입니다.\n"
+        "- follow_ups는 사람이 버튼 하나로 이어서 할 레코드 만들기 제안이고 "
+        "[{\"label\":\"발주 요청 만들기\",\"database_slug\":\"...\",\"title\":\"...\",\"values\":{}}] 모양입니다. "
+        "values의 키는 get_database_schema에 있는 slug만 씁니다. "
+        "지시가 직접 만들라고 한 것은 도구로 만들고, 사람이 정할 일만 follow_ups로 남깁니다. 없으면 빈 배열입니다.\n"
         f"{confirm}"
     )
 
@@ -293,8 +320,16 @@ def _dispatch(
     raise HttpError(400, "지원하지 않는 도구입니다.")
 
 
-def run_agent(bot: Workbot, owner, spec: dict[str, Any]) -> dict[str, Any]:
-    """저장된 지시를 수행하고 요약·반영한 레코드·대기열을 돌려줍니다."""
+def run_agent(
+    bot: Workbot,
+    owner,
+    spec: dict[str, Any],
+    on_tool: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    """저장된 지시를 수행하고 마지막 답·반영한 레코드·대기열을 돌려줍니다.
+
+    `on_tool`은 도구를 부르기 직전에 그 도구의 단계 이름으로 불립니다.
+    """
     defer = bool(spec.get("requires_confirmation"))
     pending: list[dict[str, Any]] = []
     record_ids: list[int] = []
@@ -318,6 +353,8 @@ def run_agent(bot: Workbot, owner, spec: dict[str, Any]) -> dict[str, Any]:
             turn["replay"] = result["replay"]
         messages.append(turn)
         for call in result["tool_calls"]:
+            if on_tool is not None:
+                on_tool(TOOL_STEP_NAMES.get(call["name"], "자료 조회"))
             try:
                 output = _dispatch(
                     bot,
@@ -338,10 +375,60 @@ def run_agent(bot: Workbot, owner, spec: dict[str, Any]) -> dict[str, Any]:
     else:
         raise HttpError(500, "지시를 정해진 단계 안에 마치지 못했습니다.")
     return {
-        "summary": answer or "지시를 실행했습니다.",
+        "answer": answer,
         "record_ids": list(dict.fromkeys(record_ids)),
         "pending": pending,
     }
+
+
+def structure_answer(bot: Workbot, owner, answer: str) -> dict[str, Any]:
+    """마지막 답(JSON)을 실행 결과 구조로 바꿉니다. JSON이 아니면 답 전체를 요약으로 씁니다."""
+    parsed = llm.parse_json_object(answer)
+    if parsed is None:
+        return workbot_result.build_result(answer or "지시를 실행했습니다.")
+    summary = str(parsed.get("summary") or "").strip() or "지시를 실행했습니다."
+    return workbot_result.build_result(
+        summary,
+        columns=parsed.get("columns"),
+        items=parsed.get("items"),
+        needs_review=workbot_result.flag(parsed.get("needs_review")),
+        follow_ups=_follow_ups(bot, owner, parsed.get("follow_ups")),
+    )
+
+
+def _follow_ups(bot: Workbot, owner, raw: Any) -> list[dict[str, Any]]:
+    """모델이 낸 후속 동작 중 이 봇이 열 수 있는 영역과 속성으로 된 레코드 만들기만 남깁니다."""
+    if not isinstance(raw, list):
+        return []
+    cleaned: list[dict[str, Any]] = []
+    for item in raw[: workbot_result.MAX_FOLLOW_UPS]:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("kind") or "create_record") != "create_record":
+            continue
+        title = str(item.get("title") or "").strip()
+        if not title:
+            continue
+        slug = str(item.get("database_slug") or bot.database_slug).strip()
+        try:
+            database = _database(bot, owner, slug)
+            values = _prepare_values(database, item.get("values") or {})
+        except HttpError as exc:
+            logger.info("workbot follow-up dropped bot=%s reason=%s", bot.id, exc.message)
+            continue
+        cleaned.append(
+            {
+                "label": (str(item.get("label") or "").strip() or f"{database.name}에 만들기")[:50],
+                "kind": "create_record",
+                "database_id": database.id,
+                "database_slug": database.slug,
+                "title": title[:200],
+                "values": values,
+                "done": False,
+                "record_id": None,
+            }
+        )
+    return cleaned
 
 
 def apply_pending(bot: Workbot, owner, pending: list[dict[str, Any]]) -> list[int]:

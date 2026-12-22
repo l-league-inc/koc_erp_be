@@ -1,16 +1,21 @@
 import logging
+import threading
+from datetime import datetime, timedelta
 from typing import Any
 
-from django.db import transaction
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.db import connection, transaction
 from django.db.models import Count
 from django.utils import timezone
 from ninja.errors import HttpError
 
-from assistant import llm, workbot_agent
+from assistant import llm, workbot_agent, workbot_result
 from assistant.models import Workbot, WorkbotRun
 from assistant.schedule import next_run_at, parse_cron
 from notification.models import Notification
-from workspace.models import Property, RecordActivity, WorkspaceMember
+from workspace.models import Database, Property, RecordActivity, WorkspaceMember
 from workspace.utils import (
     accessible_databases,
     ai_visible_databases,
@@ -22,6 +27,14 @@ from workspace.utils import (
 
 logger = logging.getLogger("django")
 _ACTIONS = {"notify", "create_record", "agent"}
+# 실행 중 단계는 캐시에도 둡니다. 실행이 이보다 길면 기록에 남은 단계만 보입니다.
+_PROGRESS_TTL = 60 * 60
+# 서버가 실행 도중 멈추면 running 기록이 남습니다. 이보다 오래되면 실패로 닫습니다.
+STALE_RUN_AFTER = timedelta(hours=1)
+_START_STEP = "실행 준비"
+_DONE_STEP = "완료"
+_WAITING_STEP = "확인 대기"
+_TITLE_COLUMN = {"key": "title", "label": "제목"}
 
 
 def validate_spec(spec: Any) -> dict[str, Any]:
@@ -124,15 +137,19 @@ def _get_managed_bot(user, workbot_id: int) -> Workbot:
     return bot
 
 
-def _require_bot_manager(user, bot: Workbot) -> None:
+def can_manage_bot(user, bot: Workbot) -> bool:
     if bot.owner_id == user.id:
-        return
+        return True
     role = (
         WorkspaceMember.objects.filter(user=user, workspace_id=bot.workspace_id)
         .values_list("role", flat=True)
         .first()
     )
-    if role not in {WorkspaceMember.Role.OWNER, WorkspaceMember.Role.ADMIN}:
+    return role in {WorkspaceMember.Role.OWNER, WorkspaceMember.Role.ADMIN}
+
+
+def _require_bot_manager(user, bot: Workbot) -> None:
+    if not can_manage_bot(user, bot):
         raise HttpError(403, "워크봇은 만든 사람이나 관리자만 바꾸거나 실행할 수 있습니다.")
 
 
@@ -156,7 +173,19 @@ def serialize_workbot(bot: Workbot) -> dict[str, Any]:
     }
 
 
+def _progress_key(run_id: int) -> str:
+    return f"workbot:run:{run_id}:progress"
+
+
 def serialize_run(run: WorkbotRun) -> dict[str, Any]:
+    step_index = run.step_index
+    step_name = run.step_name
+    if run.status == WorkbotRun.Status.RUNNING:
+        # 실행 트랜잭션 안에서 고친 단계는 커밋 전까지 DB로 보이지 않아 캐시 값을 씁니다.
+        live = cache.get(_progress_key(run.id))
+        if isinstance(live, dict):
+            step_index = int(live.get("step_index") or step_index)
+            step_name = str(live.get("step_name") or step_name)
     return {
         "id": run.id,
         "workbot_id": run.workbot_id,
@@ -164,8 +193,55 @@ def serialize_run(run: WorkbotRun) -> dict[str, Any]:
         "summary": run.summary,
         "record_ids": run.record_ids or [],
         "payload": run.payload or {},
+        "step_total": run.step_total,
+        "step_index": step_index,
+        "step_name": step_name,
+        "result": workbot_result.serialize_result(run),
         "created_at": run.created_at,
     }
+
+
+def plan_steps(spec: Any) -> list[str]:
+    """동작별 실행 단계 이름입니다. 실행 기록의 step_total은 이 길이입니다."""
+    spec = spec if isinstance(spec, dict) else {}
+    last = "확인 요청" if spec.get("requires_confirmation") else ""
+    action = spec.get("action")
+    if action == "notify":
+        return ["조건에 맞는 레코드 조회", last or "알림 보내기"]
+    if action == "create_record":
+        return ["만들 내용 확인", last or "레코드 만들기"]
+    if action == "agent":
+        return ["지시 확인", "자료 조회·작성", "결과 정리", last or "알림 보내기"]
+    return ["실행"]
+
+
+class RunProgress:
+    """실행 중인 단계를 실행 기록과 캐시에 적습니다.
+
+    레코드 반영과 이력 기록은 한 트랜잭션이라 그 안에서 고친 행은 커밋 전까지
+    다른 요청에 보이지 않습니다. 그래서 단계를 캐시에도 적고, running 기록을 읽을 때
+    캐시 값을 씁니다. 실패해 롤백돼도 이 객체가 든 단계로 실패 지점을 남깁니다.
+    """
+
+    def __init__(self, run: WorkbotRun, steps: list[str]) -> None:
+        self.run = run
+        self.steps = steps
+
+    def advance(self, index: int, name: str = "") -> None:
+        index = max(1, min(index, len(self.steps)))
+        label = (name or self.steps[index - 1])[:100]
+        self.run.step_index = index
+        self.run.step_name = label
+        WorkbotRun.objects.filter(id=self.run.id).update(
+            step_index=index,
+            step_name=label,
+            updated_at=timezone.now(),
+        )
+        cache.set(
+            _progress_key(self.run.id),
+            {"step_index": index, "step_name": label},
+            _PROGRESS_TTL,
+        )
 
 
 def _schedule_fields(bot: Workbot, now) -> None:
@@ -377,11 +453,56 @@ def _notify(bot: Workbot, run: WorkbotRun, user_ids: list[int], message: str) ->
         )
 
 
-def _interpret(bot: Workbot, actor, source: str = RecordActivity.Source.USER) -> dict[str, Any]:
+def _title_label(database: Database) -> str:
+    prop = database.properties.filter(type=Property.Type.TITLE).first()
+    return prop.name if prop is not None else _TITLE_COLUMN["label"]
+
+
+def _record_table(database: Database, filters: list[Any], rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """조건에 걸린 레코드를 제목과 조건에 쓴 속성으로 된 표로 만듭니다."""
+    names = {
+        prop.slug: prop.name
+        for prop in database.properties.all()
+        if prop.type != Property.Type.TITLE
+    }
+    slugs: list[str] = []
+    for item in filters:
+        slug = item.get("property") if isinstance(item, dict) else None
+        if isinstance(slug, str) and slug in names and slug not in slugs:
+            slugs.append(slug)
+    columns = [{"key": "title", "label": _title_label(database)}]
+    columns += [{"key": slug, "label": names[slug]} for slug in slugs]
+    items = []
+    for row in rows:
+        values = row.get("values") or {}
+        item = {"record_id": row["id"], "title": row["title"]}
+        item.update({slug: values.get(slug) for slug in slugs})
+        items.append(item)
+    return {"columns": columns, "items": items}
+
+
+def _created_result(database: Database, summary: str, title: str, record_id: int | None) -> dict[str, Any]:
+    item: dict[str, Any] = {"title": title}
+    if record_id is not None:
+        item["record_id"] = record_id
+    return workbot_result.build_result(
+        summary,
+        columns=[{"key": "title", "label": _title_label(database)}],
+        items=[item],
+    )
+
+
+def _interpret(
+    bot: Workbot,
+    actor,
+    source: str,
+    progress: RunProgress,
+) -> dict[str, Any]:
+    progress.advance(1)
     spec = validate_spec(bot.spec)
     database = _database(actor, bot.workspace_id, bot.database_slug)
     if spec["action"] == "agent":
-        return _interpret_agent(bot, actor, spec)
+        return _interpret_agent(bot, actor, spec, progress)
     if spec["action"] == "notify":
         result = query_records(
             actor,
@@ -394,14 +515,17 @@ def _interpret(bot: Workbot, actor, source: str = RecordActivity.Source.USER) ->
         )
         record_ids = [row["id"] for row in result["data"]]
         if result["count"] == 0:
+            summary = "해당하는 레코드가 없습니다."
             return {
                 "status": WorkbotRun.Status.SUCCESS,
-                "summary": "해당하는 레코드가 없습니다.",
+                "summary": summary,
                 "record_ids": [],
                 "payload": {},
+                "result": workbot_result.build_result(summary),
                 "notify_user_ids": [],
                 "message": "",
             }
+        progress.advance(2)
         user_ids = spec["notify_user_ids"] or [bot.owner_id]
         _member_ids(bot.workspace_id, user_ids)
         message = f"{spec['message']} ({result['count']}건)"
@@ -411,12 +535,17 @@ def _interpret(bot: Workbot, actor, source: str = RecordActivity.Source.USER) ->
             "message": message,
             "record_ids": record_ids,
         }
+        table = workbot_result.build_result(
+            message,
+            **_record_table(database, spec["filters"], result["data"]),
+        )
         if spec["requires_confirmation"]:
             return {
                 "status": WorkbotRun.Status.WAITING,
                 "summary": message,
                 "record_ids": record_ids,
                 "payload": payload,
+                "result": table,
                 "notify_user_ids": [],
                 "message": "",
             }
@@ -425,10 +554,12 @@ def _interpret(bot: Workbot, actor, source: str = RecordActivity.Source.USER) ->
             "summary": message,
             "record_ids": record_ids,
             "payload": payload,
+            "result": table,
             "notify_user_ids": user_ids,
             "message": message,
         }
 
+    progress.advance(2)
     payload = {
         "action": "create_record",
         "database_id": database.id,
@@ -436,11 +567,13 @@ def _interpret(bot: Workbot, actor, source: str = RecordActivity.Source.USER) ->
     }
     if spec["requires_confirmation"]:
         title = spec["record"]["title"]
+        summary = f"{title} 생성을 확인해 주세요."
         return {
             "status": WorkbotRun.Status.WAITING,
-            "summary": f"{title} 생성을 확인해 주세요.",
+            "summary": summary,
             "record_ids": [],
             "payload": payload,
+            "result": _created_result(database, summary, title, None),
             "notify_user_ids": [],
             "message": "",
         }
@@ -454,18 +587,34 @@ def _interpret(bot: Workbot, actor, source: str = RecordActivity.Source.USER) ->
         },
         source,
     )
+    summary = f"{saved['title']}을 만들었습니다."
     return {
         "status": WorkbotRun.Status.SUCCESS,
-        "summary": f"{saved['title']}을 만들었습니다.",
+        "summary": summary,
         "record_ids": [saved["id"]],
         "payload": payload,
+        "result": _created_result(database, summary, saved["title"], saved["id"]),
         "notify_user_ids": [],
         "message": "",
     }
 
 
-def _interpret_agent(bot: Workbot, actor, spec: dict[str, Any]) -> dict[str, Any]:
-    result = workbot_agent.run_agent(bot, actor, spec)
+def _interpret_agent(
+    bot: Workbot,
+    actor,
+    spec: dict[str, Any],
+    progress: RunProgress,
+) -> dict[str, Any]:
+    progress.advance(2)
+    outcome = workbot_agent.run_agent(
+        bot,
+        actor,
+        spec,
+        on_tool=lambda name: progress.advance(2, name),
+    )
+    progress.advance(3)
+    result = workbot_agent.structure_answer(bot, actor, outcome["answer"])
+    progress.advance(4)
     user_ids = spec["notify_user_ids"] or [bot.owner_id]
     _member_ids(bot.workspace_id, user_ids)
     headline = spec["message"] or bot.name
@@ -474,7 +623,7 @@ def _interpret_agent(bot: Workbot, actor, spec: dict[str, Any]) -> dict[str, Any
         "action": "agent",
         "notify_user_ids": user_ids,
         "message": message,
-        "pending": result["pending"],
+        "pending": outcome["pending"],
     }
     if spec["requires_confirmation"]:
         # 쓰기 도구가 대기열에 쌓인 상태라 확인 전에는 알리지도 반영하지도 않는다.
@@ -483,30 +632,99 @@ def _interpret_agent(bot: Workbot, actor, spec: dict[str, Any]) -> dict[str, Any
             "summary": result["summary"],
             "record_ids": [],
             "payload": payload,
+            "result": result,
             "notify_user_ids": [],
             "message": "",
         }
     return {
         "status": WorkbotRun.Status.SUCCESS,
         "summary": result["summary"],
-        "record_ids": result["record_ids"],
+        "record_ids": outcome["record_ids"],
         "payload": payload,
+        "result": result,
         "notify_user_ids": user_ids,
         "message": message,
     }
 
 
-def _record_failure(bot: Workbot, reason: str, *, notify_owner: bool) -> WorkbotRun:
-    run = WorkbotRun.objects.create(
-        workbot=bot,
-        status=WorkbotRun.Status.FAILED,
-        summary=reason[:1000],
+def _fail(bot: Workbot, run: WorkbotRun, reason: str, *, notify_owner: bool) -> None:
+    """실행 기록을 실패로 닫습니다. 단계는 실패한 지점 그대로 둡니다."""
+    run.status = WorkbotRun.Status.FAILED
+    run.summary = reason[:1000]
+    run.record_ids = []
+    run.payload = {}
+    run.result = {}
+    run.save(
+        update_fields=[
+            "status",
+            "summary",
+            "record_ids",
+            "payload",
+            "result",
+            "step_total",
+            "step_index",
+            "step_name",
+            "updated_at",
+        ]
     )
     if notify_owner:
         try:
             _notify(bot, run, [bot.owner_id], f"{bot.name} 실행 실패: {reason}")
         except Exception:
             logger.exception("workbot failure notice id=%s", bot.id)
+
+
+def begin_run(bot: Workbot) -> WorkbotRun:
+    """running 기록을 먼저 남겨 실행 이력에서 진행 단계를 바로 볼 수 있게 합니다."""
+    return WorkbotRun.objects.create(
+        workbot=bot,
+        status=WorkbotRun.Status.RUNNING,
+        step_total=len(plan_steps(bot.spec)),
+        step_index=0,
+        step_name=_START_STEP,
+    )
+
+
+def execute_run(
+    bot: Workbot,
+    actor,
+    run: WorkbotRun,
+    *,
+    notify_failure: bool = False,
+    source: str = RecordActivity.Source.USER,
+) -> WorkbotRun:
+    now = timezone.now()
+    steps = plan_steps(bot.spec)
+    # 뒤에서 실행하기 전 사이에 봇 명세가 바뀌었으면 단계 수를 지금 명세에 맞춘다.
+    run.step_total = len(steps)
+    progress = RunProgress(run, steps)
+    try:
+        # 레코드 반영과 이력 기록을 함께 묶어, 실패하면 반영한 레코드도 되돌린다.
+        with transaction.atomic():
+            outcome = _interpret(bot, actor, source, progress)
+            run.status = outcome["status"]
+            run.summary = outcome["summary"][:1000]
+            run.record_ids = outcome["record_ids"]
+            run.payload = outcome["payload"]
+            run.result = outcome["result"]
+            run.step_index = run.step_total
+            run.step_name = (
+                _WAITING_STEP if outcome["status"] == WorkbotRun.Status.WAITING else _DONE_STEP
+            )
+            run.save()
+            if outcome["notify_user_ids"]:
+                _notify(bot, run, outcome["notify_user_ids"], outcome["message"])
+    except HttpError as exc:
+        _fail(bot, run, exc.message, notify_owner=notify_failure)
+    except Exception:
+        logger.exception("workbot id=%s", bot.id)
+        _fail(bot, run, "실행에 실패했습니다.", notify_owner=notify_failure)
+    finally:
+        cache.delete(_progress_key(run.id))
+    bot.last_run_at = now
+    if bot.enabled:
+        bot.next_run_at = next_run_at(bot.schedule, now)
+    bot.save(update_fields=["last_run_at", "next_run_at", "updated_at"])
     return run
 
 
@@ -517,31 +735,65 @@ def run_workbot(
     notify_failure: bool = False,
     source: str = RecordActivity.Source.USER,
 ) -> WorkbotRun:
-    now = timezone.now()
+    """실행을 끝까지 기다립니다. 예약 실행과 기존 지금 실행 API가 씁니다."""
+    return execute_run(
+        bot,
+        actor,
+        begin_run(bot),
+        notify_failure=notify_failure,
+        source=source,
+    )
+
+
+def _run_in_thread(workbot_id: int, run_id: int, actor_id: int, source: str) -> None:
     try:
-        # 모델 호출이 길 수 있어 실행 전체를 하나의 트랜잭션으로 잡지 않고,
-        # 레코드 반영과 이력 기록만 함께 묶는다.
-        with transaction.atomic():
-            outcome = _interpret(bot, actor, source)
-            run = WorkbotRun.objects.create(
-                workbot=bot,
-                status=outcome["status"],
-                summary=outcome["summary"][:1000],
-                record_ids=outcome["record_ids"],
-                payload=outcome["payload"],
-            )
-            if outcome["notify_user_ids"]:
-                _notify(bot, run, outcome["notify_user_ids"], outcome["message"])
-    except HttpError as exc:
-        run = _record_failure(bot, exc.message, notify_owner=notify_failure)
+        bot = Workbot.objects.get(id=workbot_id)
+        run = WorkbotRun.objects.get(id=run_id)
+        actor = get_user_model().objects.get(id=actor_id)
+        execute_run(bot, actor, run, source=source)
     except Exception:
-        logger.exception("workbot id=%s", bot.id)
-        run = _record_failure(bot, "실행에 실패했습니다.", notify_owner=notify_failure)
-    bot.last_run_at = now
-    if bot.enabled:
-        bot.next_run_at = next_run_at(bot.schedule, now)
-    bot.save(update_fields=["last_run_at", "next_run_at", "updated_at"])
-    return run
+        logger.exception("workbot background run=%s", run_id)
+        WorkbotRun.objects.filter(id=run_id, status=WorkbotRun.Status.RUNNING).update(
+            status=WorkbotRun.Status.FAILED,
+            summary="실행에 실패했습니다.",
+            updated_at=timezone.now(),
+        )
+    finally:
+        connection.close()
+
+
+def launch_run(bot: Workbot, actor, run: WorkbotRun, source: str = RecordActivity.Source.USER) -> None:
+    """begin_run으로 만든 실행을 뒤에서 돌립니다. 응답은 running 상태로 먼저 나갑니다.
+
+    `WORKBOT_RUN_IN_BACKGROUND`가 꺼져 있으면(테스트) 그 자리에서 끝까지 실행합니다.
+    """
+    if not getattr(settings, "WORKBOT_RUN_IN_BACKGROUND", True):
+        execute_run(bot, actor, run, source=source)
+        return
+    args = (bot.id, run.id, actor.id, source)
+
+    def start() -> None:
+        threading.Thread(
+            target=_run_in_thread,
+            args=args,
+            name=f"workbot-run-{run.id}",
+            daemon=True,
+        ).start()
+
+    # running 기록이 커밋된 뒤에 띄워야 스레드의 연결에서 보인다.
+    transaction.on_commit(start)
+
+
+def fail_stale_runs(now: datetime) -> int:
+    """서버가 실행 도중 멈춰 running으로 남은 기록을 실패로 닫습니다."""
+    return WorkbotRun.objects.filter(
+        status=WorkbotRun.Status.RUNNING,
+        created_at__lt=now - STALE_RUN_AFTER,
+    ).update(
+        status=WorkbotRun.Status.FAILED,
+        summary="실행이 중단되었습니다.",
+        updated_at=now,
+    )
 
 
 def run_workbot_by_id(
@@ -586,24 +838,36 @@ def claim_due_workbots(now) -> list[Workbot]:
 
 
 def run_due_workbots() -> int:
-    bots = claim_due_workbots(timezone.now())
+    now = timezone.now()
+    closed = fail_stale_runs(now)
+    if closed:
+        logger.warning("workbot stale runs closed=%s", closed)
+    bots = claim_due_workbots(now)
     for bot in bots:
         logger.info("workbot run id=%s name=%s", bot.id, bot.name)
         run_workbot(bot, bot.owner, notify_failure=True, source=_write_source(bot.write_source))
     return len(bots)
 
 
-@transaction.atomic
-def confirm_run(user, run_id: int, source: str = RecordActivity.Source.USER) -> dict[str, Any]:
-    run = (
-        WorkbotRun.objects.select_related("workbot")
-        .filter(id=run_id, workbot__workspace_id__in=_workspace_ids(user))
-        .first()
-    )
+def _get_run(user, run_id: int, *, for_update: bool = False) -> WorkbotRun:
+    runs = WorkbotRun.objects.select_related("workbot")
+    if for_update:
+        runs = runs.select_for_update(of=("self",))
+    run = runs.filter(id=run_id, workbot__workspace_id__in=_workspace_ids(user)).first()
     if run is None:
         if WorkbotRun.objects.filter(id=run_id).exists():
             raise HttpError(403, "워크스페이스에 접근할 수 없습니다.")
         raise HttpError(404, "실행을 찾을 수 없습니다.")
+    return run
+
+
+def get_run_detail(user, run_id: int) -> dict[str, Any]:
+    return serialize_run(_get_run(user, run_id))
+
+
+@transaction.atomic
+def confirm_run(user, run_id: int, source: str = RecordActivity.Source.USER) -> dict[str, Any]:
+    run = _get_run(user, run_id)
     _require_bot_manager(user, run.workbot)
     if run.status != WorkbotRun.Status.WAITING:
         raise HttpError(400, "확인 대기 중인 실행만 확정할 수 있습니다.")
@@ -629,6 +893,9 @@ def confirm_run(user, run_id: int, source: str = RecordActivity.Source.USER) -> 
         )
         run.record_ids = [saved["id"]]
         run.summary = f"{saved['title']}을 만들었습니다."
+        database = accessible_databases(user).filter(id=int(payload["database_id"])).first()
+        if database is not None:
+            run.result = _created_result(database, run.summary, saved["title"], saved["id"])
     elif payload.get("action") == "agent":
         run.record_ids = workbot_agent.apply_pending(bot, user, payload.get("pending") or [])
         user_ids = payload.get("notify_user_ids") or []
@@ -637,7 +904,57 @@ def confirm_run(user, run_id: int, source: str = RecordActivity.Source.USER) -> 
     else:
         raise HttpError(400, "확정할 내용이 없습니다.")
     run.status = WorkbotRun.Status.SUCCESS
-    run.save(update_fields=["status", "summary", "record_ids", "updated_at"])
+    run.step_name = _DONE_STEP
+    run.save(update_fields=["status", "summary", "record_ids", "result", "step_name", "updated_at"])
+    return serialize_run(run)
+
+
+@transaction.atomic
+def run_follow_up(
+    user,
+    run_id: int,
+    index: int,
+    data: dict[str, Any],
+    source: str = RecordActivity.Source.USER,
+) -> dict[str, Any]:
+    """실행 결과의 후속 동작(레코드 만들기)을 한 번만 실행합니다.
+
+    `title`·`values`를 보내면 제안된 값 대신 그 값으로 만듭니다. 레코드는 호출한 사람의
+    권한으로 만들고, 같은 후속 동작을 다시 부르면 400입니다.
+    """
+    run = _get_run(user, run_id, for_update=True)
+    _require_bot_manager(user, run.workbot)
+    if run.status not in {WorkbotRun.Status.SUCCESS, WorkbotRun.Status.WAITING}:
+        raise HttpError(400, "끝난 실행의 후속 동작만 할 수 있습니다.")
+    result = dict(run.result or {})
+    follow_ups = list(result.get("follow_ups") or [])
+    if not 0 <= index < len(follow_ups):
+        raise HttpError(404, "후속 동작을 찾을 수 없습니다.")
+    item = dict(follow_ups[index])
+    if item.get("done"):
+        raise HttpError(400, "이미 실행한 후속 동작입니다.")
+    if item.get("kind") != "create_record":
+        raise HttpError(400, "지원하지 않는 후속 동작입니다.")
+    title = str(data.get("title") or item.get("title") or "").strip()
+    if not title:
+        raise HttpError(400, "제목이 필요합니다.")
+    values = data.get("values")
+    if values is None:
+        values = item.get("values") or {}
+    if not isinstance(values, dict):
+        raise HttpError(400, "값은 객체여야 합니다.")
+    database = _database(user, run.workbot.workspace_id, str(item.get("database_slug") or ""))
+    saved = create_record(
+        user,
+        database.id,
+        {"title": title, "values": fold_date_range_aliases(database, values), "blocks": []},
+        source,
+    )
+    item.update(done=True, record_id=saved["id"], title=saved["title"])
+    follow_ups[index] = item
+    result["follow_ups"] = follow_ups
+    run.result = result
+    run.save(update_fields=["result", "updated_at"])
     return serialize_run(run)
 
 
@@ -651,7 +968,10 @@ def list_runs(user, workbot_id: int | None) -> list[dict[str, Any]]:
 def workbot_stats(user) -> dict[str, Any]:
     bots = Workbot.objects.filter(workspace_id__in=_workspace_ids(user))
     start = timezone.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    runs = WorkbotRun.objects.filter(workbot__in=bots, created_at__gte=start)
+    # 실행 중인 기록은 아직 결과가 없어 성공률에 넣지 않는다.
+    runs = WorkbotRun.objects.filter(workbot__in=bots, created_at__gte=start).exclude(
+        status=WorkbotRun.Status.RUNNING
+    )
     total = runs.count()
     success = runs.filter(status=WorkbotRun.Status.SUCCESS).count()
     minutes = {bot.id: bot.estimated_minutes for bot in bots}

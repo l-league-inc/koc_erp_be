@@ -102,7 +102,19 @@ class WorkbotRunAdmin(admin.ModelAdmin):
     list_display = ["id", "workbot", "status", "summary_preview", "created_at"]
     list_filter = ["status"]
     search_fields = ["summary", "workbot__name"]
-    readonly_fields = ["workbot", "status", "summary", "record_ids", "payload", "created_at", "updated_at"]
+    readonly_fields = [
+        "workbot",
+        "status",
+        "summary",
+        "record_ids",
+        "payload",
+        "step_total",
+        "step_index",
+        "step_name",
+        "result",
+        "created_at",
+        "updated_at",
+    ]
 
     @admin.display(description="요약")
     def summary_preview(self, obj):

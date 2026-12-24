@@ -1,8 +1,11 @@
 from datetime import datetime
 from typing import Literal, Optional
 
-from ninja import Schema
+from django.contrib.auth import get_user_model
+from ninja import ModelSchema, Schema
 from pydantic import Field
+
+from mail.models import RepresentativeMailAccount
 
 
 class MailAccountUpsertSchema(Schema):
@@ -16,6 +19,59 @@ class MailAttachmentLimitsSchema(Schema):
     max_total_bytes: int
 
 
+class RepresentativeOptionSchema(Schema):
+    workspace_id: int = Field(description="발송 요청의 workspace_id에 넣는 값")
+    workspace_name: str
+    address: str = Field(description="받는 사람에게 보이는 대표 주소")
+    sender_name: str
+
+
+class RepresentativeSenderSchema(ModelSchema):
+    class Meta:
+        model = get_user_model()
+        fields = ["id", "name", "email"]
+
+
+class RepresentativeMailAccountSchema(ModelSchema):
+    workspace_id: int
+    senders: list[RepresentativeSenderSchema] = Field(
+        description="관리자가 발송 권한을 준 직원. 소유자와 관리자는 여기에 없어도 보냅니다"
+    )
+
+    class Meta:
+        model = RepresentativeMailAccount
+        fields = [
+            "provider",
+            "address",
+            "sender_name",
+            "username",
+            "smtp_host",
+            "smtp_port",
+            "imap_host",
+            "is_verified",
+            "last_verified_at",
+            "last_error",
+        ]
+
+
+class RepresentativeMailAccountSaveSchema(Schema):
+    provider: Literal["daum", "naver", "custom"] = Field(
+        "custom", description="custom은 회사 도메인 메일이고 smtp_host와 imap_host가 필요합니다"
+    )
+    address: str = Field(max_length=254, description="받는 사람에게 보이는 보내는 주소")
+    sender_name: str = Field("", max_length=100, description="받는 사람에게 보이는 이름")
+    username: str = Field("", max_length=255, description="메일 로그인 아이디. 비우면 address")
+    app_password: str = Field(
+        "", description="앱 비밀번호. 이미 등록했고 서버와 로그인 아이디가 그대로면 비워도 됩니다"
+    )
+    smtp_host: str = Field("", max_length=253)
+    smtp_port: Literal[465, 587] = Field(465, description="465는 SSL, 587은 STARTTLS")
+    imap_host: str = Field("", max_length=253, description="993(SSL)로 접속합니다")
+    sender_ids: Optional[list[int]] = Field(
+        None, description="발송 권한을 줄 멤버의 사용자 id 전체. 빼면 그대로 두고, 빈 배열이면 모두 거둡니다"
+    )
+
+
 class MailAccountResponseSchema(Schema):
     configured: bool
     provider: str
@@ -26,6 +82,9 @@ class MailAccountResponseSchema(Schema):
     last_error: str = ""
     notify_importances: list[str]
     attachment_limits: MailAttachmentLimitsSchema
+    representatives: list[RepresentativeOptionSchema] = Field(
+        default_factory=list, description="내가 보낼 수 있는 회사 대표 메일. 없으면 빈 배열"
+    )
 
 
 class MailNotifySchema(Schema):
@@ -133,7 +192,19 @@ class MailSentAttachmentSchema(Schema):
     size: int
 
 
-class MailSendSchema(Schema):
+class MailSenderSchema(Schema):
+    """보내는 계정을 고르는 값입니다. 메일·견적서 발송이 함께 씁니다."""
+
+    send_as: Literal["me", "representative"] = Field(
+        "me", description="me는 본인 메일 계정, representative는 회사 대표 메일"
+    )
+    workspace_id: Optional[int] = Field(
+        None,
+        description="send_as가 representative일 때 대표 메일의 워크스페이스. 보낼 수 있는 대표 메일이 하나면 비워도 됩니다",
+    )
+
+
+class MailSendSchema(MailSenderSchema):
     to: list[str]
     subject: str
     body: str

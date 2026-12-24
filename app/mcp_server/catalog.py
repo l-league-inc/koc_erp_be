@@ -444,6 +444,9 @@ TOOLS: tuple[ToolDef, ...] = (
         note=(
             "attachments: 받은 메일의 첨부는 source mail(uid, folder, part_id), 문서함 파일은 source document(workspace_id, file_id), "
             "PC 파일은 mail_upload_link로 올린 뒤 source upload(upload_key, 파일 하나만이면 upload_id)입니다. "
+            "보내는 계정은 본인 메일(send_as me)이 기본입니다. 회사 대표 메일로 보내 달라고 하면 send_as를 representative로 넣고, "
+            "보내기 전에 mail_accounts의 representatives에서 보내는 주소를 찾아 받는 사람과 함께 확인받습니다. "
+            "사용자가 말하지 않았는데 대표 메일로 바꾸지 않습니다. 권한이 없으면(403) 본인 메일로 대신 보내지 말고 알려 줍니다. "
             "결과의 saved_to_sent가 false면 sent_error를 그대로 알려 줍니다. 메일은 이미 나갔으니 다시 보내지 않습니다."
         ),
     ),
@@ -461,7 +464,10 @@ TOOLS: tuple[ToolDef, ...] = (
         "POST",
         "/api/v1/estimate/documents/send",
         "send",
-        note="견적서 PDF를 만들어 본인 메일 계정으로 보냅니다. 견적 초안(draft)은 estimate_draft 응답을 그대로 씁니다.",
+        note=(
+            "견적서 PDF를 만들어 본인 메일 계정으로 보냅니다. 견적 초안(draft)은 estimate_draft 응답을 그대로 씁니다. "
+            "회사 대표 메일로 보내 달라고 하면 send_as를 representative로 넣습니다."
+        ),
     ),
     # 수리내역서
     ToolDef("repair_draft", "POST", "/api/v1/repair/documents/json", "write"),
@@ -489,7 +495,10 @@ TOOLS: tuple[ToolDef, ...] = (
         "POST",
         "/api/v1/repair/statements/{statement_id}/send",
         "send",
-        note="발급한 수리내역서 PDF를 본인 메일 계정으로 보냅니다.",
+        note=(
+            "발급한 수리내역서 PDF를 본인 메일 계정으로 보냅니다. "
+            "회사 대표 메일로 보내 달라고 하면 send_as를 representative로 넣습니다."
+        ),
     ),
     # 웹
     ToolDef("web_search", "POST", "/api/v1/search", "read"),
@@ -778,7 +787,7 @@ def tool_safety(method: str, path: str) -> dict[str, Any]:
         }
     elif kind == "send":
         justifications = {
-            "read_only_justification": "호출자의 메일 계정으로 메일을 보냅니다.",
+            "read_only_justification": "호출자의 메일 계정이나 권한을 받은 회사 대표 메일로 메일을 보냅니다.",
             "open_world_justification": "회사 밖 받는 사람에게 메일이 나갑니다.",
             "destructive_justification": "보낸 메일은 되돌릴 수 없습니다. 기존 데이터를 지우지는 않습니다.",
         }

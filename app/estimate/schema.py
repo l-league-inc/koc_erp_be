@@ -2,6 +2,8 @@ from datetime import date
 
 from ninja import Schema
 
+from mail.schema import MailSenderSchema
+
 
 class DeviceInput(Schema):
     serial: str
@@ -50,7 +52,7 @@ class EstimatePdfSchema(Schema):
     pdf_base64: str
 
 
-class EstimateSendSchema(Schema):
+class EstimateSendSchema(MailSenderSchema):
     draft: EstimateDraft
     to: list[str]
     subject: str = ""

@@ -129,7 +129,7 @@ audience: frontend
 
 ### 메일
 
-본문은 `to`, `subject`, `body`, `cc`, `bcc`입니다. 제목과 본문이 비어 있으면 서버가 채웁니다. 메일 계정 오류는 [mail_frontend.md](mail_frontend.md)와 같습니다.
+본문은 `to`, `subject`, `body`, `cc`, `bcc`입니다. 회사 대표 메일로 보내려면 `send_as: "representative"`를 더합니다. 워크스페이스는 수리내역서의 것을 씁니다. 제목과 본문이 비어 있으면 서버가 채웁니다. 메일 계정 오류는 [mail_frontend.md](mail_frontend.md)와 같습니다.
 
 ## 에러
 

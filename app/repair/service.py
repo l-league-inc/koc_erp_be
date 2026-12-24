@@ -217,6 +217,8 @@ def send_statement(user, statement_id: int, payload: RepairSendSchema) -> dict[s
         cc=payload.cc,
         bcc=payload.bcc,
         attachments=[(filename, pdf, PDF_MIME)],
+        send_as=payload.send_as,
+        workspace_id=statement.workspace_id,
     )
     return {**result, "filename": filename}
 

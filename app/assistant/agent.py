@@ -25,6 +25,7 @@ from repair.schema import RepairDraft, RepairIssueSchema
 from repair.stock import StockShortage
 from workspace.models import Property, PropertyValue, Record, RecordActivity
 from document.utils import get_file_detail, search_files
+from mail import representative
 from mail import service as mail_service
 from workspace.page_access import unrestricted
 from workspace.utils import (
@@ -424,6 +425,11 @@ _TOOLS = [
                     "body": {"type": "string"},
                     "cc": {"type": "array", "items": {"type": "string"}},
                     "bcc": {"type": "array", "items": {"type": "string"}},
+                    "send_as": {
+                        "type": "string",
+                        "enum": ["me", "representative"],
+                        "description": "회사 대표 메일로 보내 달라고 할 때만 representative입니다. 기본은 me(본인 메일)입니다.",
+                    },
                     "in_reply_to": {
                         "type": "object",
                         "description": "답장이면 원본 메일의 uid와 folder입니다.",
@@ -1292,6 +1298,11 @@ def _dispatch(session: AgentSession, user, name: str, arguments: dict[str, Any],
             mail_payload["bcc"] = [
                 str(item).strip() for item in arguments["bcc"] if str(item).strip()
             ]
+        if arguments.get("send_as") == representative.SEND_AS_REPRESENTATIVE:
+            # 확정 화면에 보내는 주소가 보이게 초안에 적습니다. 권한은 확정할 때 다시 확인합니다.
+            company = representative.sendable_account(user, session.workspace_id)
+            mail_payload["send_as"] = representative.SEND_AS_REPRESENTATIVE
+            mail_payload["sender"] = company.address
         reply = arguments.get("in_reply_to")
         if reply:
             if not isinstance(reply, dict) or not str(reply.get("uid") or "").strip():
@@ -1664,6 +1675,8 @@ def _apply_proposed_action(user, session: AgentSession, action: ProposedAction) 
             bcc=list(payload.get("bcc") or []),
             attachment_refs=list(payload.get("attachments") or []),
             in_reply_to=payload.get("in_reply_to") or None,
+            send_as=str(payload.get("send_as") or "me"),
+            workspace_id=session.workspace_id,
         )
         action.result = sent
         bucket = "mails"

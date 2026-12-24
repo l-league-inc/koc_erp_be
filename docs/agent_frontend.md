@@ -110,7 +110,7 @@ audience: frontend
 
 견적서 `payload`는 `client`, `department`, `contact`, `issued_on`, `product_name`, `devices`, 선택 `shipping_qty`, `shipping_unit_price`입니다. `devices` 항목은 `serial`, `part_name`, `part_qty`, `part_unit_price`, `labor_level`(`상`/`하`), `labor_hours`, `labor_unit_price`이고 선택 `part_unit`입니다. 금액 키는 없습니다. 확정 전 `result`는 비어 있습니다.
 
-메일 발송 `payload`는 `to`(이메일 배열), `subject`, `body`이고, 선택으로 `cc`, `bcc`, `attachments`, `in_reply_to`(답장할 원본의 `uid`, `folder`)입니다. `attachments` 항목에는 `filename`, `content_type`, `size`가 있으니 확정 전에 파일 이름을 보여 줍니다. 메일 계정 연결은 `/api/v1/mail`을 씁니다.
+메일 발송 `payload`는 `to`(이메일 배열), `subject`, `body`이고, 선택으로 `cc`, `bcc`, `attachments`, `in_reply_to`(답장할 원본의 `uid`, `folder`), `send_as`, `sender`입니다. `send_as`가 `representative`면 회사 대표 메일로 나가니 확정 전에 `sender`(보내는 주소)를 보여 줍니다. `attachments` 항목에는 `filename`, `content_type`, `size`가 있으니 확정 전에 파일 이름을 보여 줍니다. 메일 계정 연결은 `/api/v1/mail`을 씁니다.
 
 외부 검색은 `POST /api/v1/search`입니다. 본문은 `query`가 필수이고, 선택으로 `max_results`(1–8, 기본 5), `time_range`(`day`/`week`/`month`/`year`), `include_domains`(도메인 배열), `topic`(`general`/`news`)입니다. 정부과제 공고·일정·마감 검색은 `include_domains`가 비어 있으면 `iris.go.kr`만 조회합니다. 교내 마감이나 산학협력단 내부 마감을 검색어에 적으면 도메인을 좁히지 않습니다. 응답은 `query`와 `results`이고, 항목은 `title`, `url`, `content`, `score`입니다. 워크스페이스에 저장하지 않습니다. 같은 API가 MCP 도구로도 열립니다. 업무 대화에서는 고정 스킬 `web_search`가 `web_search` 도구로 이 검색을 하고, 페이지가 필요하면 생성 초안을 만듭니다.
 

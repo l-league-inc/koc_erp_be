@@ -17,6 +17,7 @@ from estimate.service import document_payload
 from estimate.tests.samples import example_payload
 from assistant.api import agent_router
 from assistant.models import AgentSession, ProposedAction, Skill
+from mail.models import RepresentativeMailAccount
 from user.utils import get_access_token
 from workspace.models import Database, Property, Record, RecordActivity, Workspace
 from workspace.seed import seed_koc_workspace
@@ -1189,6 +1190,29 @@ class AgentApiTests(TestCase):
         self.assertEqual(confirmed.json()["records"], [])
         self.assertEqual(confirmed.json()["skills"], [])
         self.assertEqual(confirmed.json()["mails"][0]["subject"], "회신")
+
+    async def test_company_mail_draft_shows_the_sender_and_sends_as_the_company(self):
+        workspace_id = await self._workspace_id()
+        session = await self.client.post("/session", json={"workspace_id": workspace_id}, headers=self.headers())
+        session_id = session.json()["id"]
+        stored = await sync_to_async(AgentSession.objects.get)(id=session_id)
+        arguments = {"to": ["client@example.com"], "subject": "제출", "body": "본문", "send_as": "representative"}
+        with self.assertRaises(HttpError) as missing:
+            await sync_to_async(_dispatch)(stored, self.user, "propose_send_mail", arguments, [])
+        self.assertEqual(missing.exception.status_code, 400)
+        await RepresentativeMailAccount.objects.acreate(
+            workspace_id=workspace_id, address="ceo@company.example", username="ceo", password_encrypted="x"
+        )
+        action = await sync_to_async(_dispatch)(stored, self.user, "propose_send_mail", arguments, [])
+        self.assertEqual(action["payload"]["sender"], "ceo@company.example")
+        result = {"sender": "ceo@company.example", "to": ["client@example.com"], "cc": [], "bcc": [], "subject": "제출"}
+        with patch("assistant.agent.mail_service.send_message", return_value=result) as sent:
+            confirmed = await self.client.post(
+                f"/session/{session_id}/confirm", json={"action_ids": [action["id"]]}, headers=self.headers()
+            )
+        self.assertEqual(confirmed.status_code, 200, confirmed.json())
+        self.assertEqual(sent.call_args.kwargs["send_as"], "representative")
+        self.assertEqual(sent.call_args.kwargs["workspace_id"], workspace_id)
 
     async def test_mail_draft_shows_attachment_and_sends_it_on_confirm(self):
         workspace_id = await self._workspace_id()

@@ -348,11 +348,15 @@ class ApiTests(RepairFixture, TestCase):
             patch("repair.service.convert_pdf", return_value=b"%PDF"),
             patch("mail.service.send_message", return_value=result) as sent,
         ):
-            response = await self.post(f"/statements/{statement.id}/send", {"to": ["x@y.z"]})
+            response = await self.post(
+                f"/statements/{statement.id}/send", {"to": ["x@y.z"], "send_as": "representative"}
+            )
         self.assertEqual(response.status_code, 200, response.content)
         filename, content, _mime = sent.call_args.kwargs["attachments"][0]
         self.assertEqual(filename, "수리내역서_LG유플러스_인천운영팀_ESLP440P AS-2026-09-001.pdf")
         self.assertEqual(content, b"%PDF")
+        self.assertEqual(sent.call_args.kwargs["send_as"], "representative")
+        self.assertEqual(sent.call_args.kwargs["workspace_id"], self.workspace.id)
 
 
 class ConcurrentIssueTests(RepairFixture, TransactionTestCase):

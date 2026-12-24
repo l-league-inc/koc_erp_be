@@ -150,3 +150,92 @@ class MailUpload(CommonModel):
 
     def __str__(self) -> str:
         return f"{self.user_id}:{self.upload_key}:{self.filename}"
+
+
+class RepresentativeMailAccount(CommonModel):
+    """워크스페이스의 회사 대표 메일 계정입니다. 보내기만 하고 받은편지함은 열지 않습니다."""
+
+    class Provider(models.TextChoices):
+        DAUM = ("daum", "Daum")
+        NAVER = ("naver", "Naver")
+        CUSTOM = ("custom", "도메인 메일")
+
+    workspace = models.ForeignKey(
+        "workspace.Workspace",
+        on_delete=models.CASCADE,
+        related_name="representative_mail_accounts",
+        help_text="워크스페이스. 대표 메일은 하나만 둡니다.",
+    )
+    provider = models.CharField(
+        max_length=20, choices=Provider.choices, default=Provider.CUSTOM, help_text="메일 제공자"
+    )
+    address = models.EmailField(help_text="받는 사람에게 보이는 보내는 주소")
+    sender_name = models.CharField(
+        max_length=100, blank=True, default="", help_text="받는 사람에게 보이는 이름"
+    )
+    username = models.CharField(max_length=255, help_text="메일 로그인 아이디")
+    password_encrypted = models.TextField(help_text="암호화된 앱 비밀번호")
+    smtp_host = models.CharField(
+        max_length=253, blank=True, default="", help_text="보내는 서버. 도메인 메일만 씁니다."
+    )
+    smtp_port = models.PositiveIntegerField(default=465, help_text="465(SSL) 또는 587(STARTTLS)")
+    imap_host = models.CharField(
+        max_length=253,
+        blank=True,
+        default="",
+        help_text="보낸편지함에 사본을 넣는 서버(993 SSL). 도메인 메일만 씁니다.",
+    )
+    senders = models.ManyToManyField(
+        settings.AUTH_USER_MODEL,
+        blank=True,
+        related_name="representative_mail_accounts",
+        help_text="대표 메일로 보낼 수 있는 직원. 소유자와 관리자는 넣지 않아도 됩니다.",
+    )
+    is_verified = models.BooleanField(default=False, help_text="연결 테스트 성공 여부")
+    last_verified_at = models.DateTimeField(null=True, blank=True, help_text="마지막 연결 확인 시각")
+    last_error = models.TextField(blank=True, default="", help_text="마지막 연결·발송 오류")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workspace"],
+                condition=models.Q(deleted_at__isnull=True),
+                name="unique_representative_mail_account",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.workspace_id}:{self.address}"
+
+
+class RepresentativeMailLog(CommonModel):
+    """대표 메일로 누가 무엇을 보냈는지 남깁니다. 받는 쪽에는 대표 주소만 보이기 때문입니다."""
+
+    class Status(models.TextChoices):
+        SENT = ("sent", "발송")
+        FAILED = ("failed", "실패")
+
+    account = models.ForeignKey(
+        RepresentativeMailAccount, on_delete=models.CASCADE, related_name="logs", help_text="대표 메일"
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="representative_mail_logs",
+        help_text="실제로 보낸 직원",
+    )
+    address = models.EmailField(help_text="보낼 때의 대표 주소")
+    to = models.JSONField(default=list, help_text="받는 사람")
+    cc = models.JSONField(default=list, help_text="참조")
+    bcc = models.JSONField(default=list, help_text="숨은 참조")
+    subject = models.CharField(max_length=500, blank=True, default="", help_text="제목")
+    attachments = models.JSONField(default=list, help_text="첨부 파일 이름")
+    status = models.CharField(max_length=10, choices=Status.choices, help_text="결과")
+    error = models.TextField(blank=True, default="", help_text="실패 이유")
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self) -> str:
+        return f"{self.address}:{self.user_id}:{self.status}"

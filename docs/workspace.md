@@ -172,7 +172,7 @@ kind: read 조회, write 본인 범위 추가·수정, decide 관리자 결정(d
 | `mail_attachment_download` | `POST /api/v1/mail/messages/{uid}/attachments/{part_id}/link` | read | 받은 첨부를 로그인 없이 받는 30분짜리 링크. 저장소에 복사하지 않음 |
 | `mail_upload_link` | `POST /api/v1/mail/upload-link` | write | PC 파일을 메일 첨부용으로 잠시 올리는 링크. 문서함에 저장하지 않고 24시간 뒤 지움 |
 | `mail_uploads` | `GET /api/v1/mail/uploads` | read | 그 링크로 올린 파일 |
-| `mail_send` | `POST /api/v1/mail/send` | send | 확인 후 한 번. 받은 메일 첨부·문서함 파일·올린 PC 파일을 붙이고 답장을 원본에 이을 수 있음 |
+| `mail_send` | `POST /api/v1/mail/send` | send | 확인 후 한 번. 받은 메일 첨부·문서함 파일·올린 PC 파일을 붙이고 답장을 원본에 이을 수 있음. `send_as=representative`는 회사 대표 메일(관리자와 권한을 받은 직원만, `estimate_send`·`repair_send`도 같음) |
 | `estimate_draft`, `estimate_from_instruction`, `estimate_pdf` | `POST /api/v1/estimate/documents/.../json` | write | 레코드 저장 없음 |
 | `estimate_send` | `POST /api/v1/estimate/documents/send` | send | 확인 후 한 번 |
 | `repair_draft`, `repair_from_instruction` | `POST /api/v1/repair/documents/.../json` | write | 저장과 재고 변경 없음 |
@@ -186,7 +186,7 @@ kind: read 조회, write 본인 범위 추가·수정, decide 관리자 결정(d
 - 모든 DELETE, 블록 통째 저장(PUT), 블록·속성·보기·템플릿 수정, 페이지 이동·복원·복제, 휴지통 복원
 - 멤버 등록·역할 변경·관리 목록, 퇴사·복직, 연차 부여·취소·기준 변경, 휴가·야근 개별 결정 API(`approval_decide`로 통합)
 - 앱 대화(`/api/v1/agent`), 워크봇 초안(LLM), 대시보드 메일 요약(LLM·타인 메일)
-- 알림 읽음 처리(GET 쓰기), 메일 계정 등록·삭제, 문서 내용 교체·본문 이미지 업로드 URL, `/api/v1/auth` 쓰기
+- 알림 읽음 처리(GET 쓰기), 메일 계정 등록·삭제, 대표 메일 설정, 문서 내용 교체·본문 이미지 업로드 URL, `/api/v1/auth` 쓰기
 
 ## Hermes
 

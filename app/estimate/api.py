@@ -108,7 +108,7 @@ async def create_pdf_json_api(request, payload: EstimateDraft):
     "/documents/send",
     summary="[C] 견적서 메일 발송",
     description=(
-        "편집한 초안으로 PDF를 만들고 등록된 Daum 계정에서 첨부해 보냅니다. "
+        "편집한 초안으로 PDF를 만들어 본인 메일 계정이나 회사 대표 메일(send_as=representative)로 보냅니다. "
         "받는 사람이 있을 때만 호출합니다. 견적 레코드는 저장하지 않습니다."
     ),
     response=EstimateSendResultSchema,

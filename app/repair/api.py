@@ -138,7 +138,7 @@ async def cancel_api(request, statement_id: int):
 @router.post(
     "/statements/{statement_id}/send",
     summary="[C] 수리내역서 메일 발송",
-    description="발급한 수리내역서 PDF를 본인 메일 계정으로 보냅니다.",
+    description="발급한 수리내역서 PDF를 본인 메일 계정이나 회사 대표 메일(send_as=representative)로 보냅니다.",
     response=RepairSendResultSchema,
     auth=jwt_auth,
 )

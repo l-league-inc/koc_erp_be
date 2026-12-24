@@ -16,7 +16,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date, timedelta
 from email.header import decode_header, make_header
-from email.headerregistry import HeaderRegistry, UnstructuredHeader
+from email.headerregistry import Address, HeaderRegistry, UnstructuredHeader
 from email import policy
 from email.message import EmailMessage, Message
 from email.utils import formatdate, getaddresses, make_msgid, parsedate_to_datetime
@@ -495,17 +495,25 @@ def _smtp_login(username: str, password: str, server: MailServer) -> smtplib.SMT
         return _smtp_ssl_login(username, password, server.smtp_host, server.smtp_ssl_port)
 
 
+def check_imap(username: str, password: str, server: MailServer) -> None:
+    client = _imap_login(username, password, server)
+    try:
+        client.logout()
+    except Exception:
+        pass
+
+
+def check_smtp(username: str, password: str, server: MailServer) -> None:
+    client = _smtp_login(username, password, server)
+    try:
+        client.quit()
+    except Exception:
+        pass
+
+
 def test_connection(username: str, password: str, server: MailServer) -> None:
-    imap_client = _imap_login(username, password, server)
-    try:
-        imap_client.logout()
-    except Exception:
-        pass
-    smtp_client = _smtp_login(username, password, server)
-    try:
-        smtp_client.quit()
-    except Exception:
-        pass
+    check_imap(username, password, server)
+    check_smtp(username, password, server)
 
 
 def _uid_tokens(data: list) -> list[bytes]:
@@ -1056,7 +1064,10 @@ def send_message(
     bcc: list[str] | None = None,
     attachments: list[tuple[str, bytes, str]] | None = None,
     thread_headers: dict[str, str] | None = None,
+    from_address: str = "",
+    from_name: str = "",
 ) -> dict[str, Any]:
+    """from_address를 비우면 로그인 아이디가 보내는 주소입니다. 도메인 메일은 둘이 다를 수 있습니다."""
     recipients = [item.strip() for item in (to or []) if item and item.strip()]
     if not recipients:
         raise HttpError(400, "받는 사람이 필요합니다.")
@@ -1066,9 +1077,9 @@ def send_message(
     if not subject_text:
         raise HttpError(400, "제목이 필요합니다.")
     body_text = body or ""
-    from_addr = username if "@" in username else f"{username}@{server.default_domain}"
+    from_addr = from_address or (username if "@" in username else f"{username}@{server.default_domain}")
     message = EmailMessage(policy=_SEND_POLICY)
-    message["From"] = from_addr
+    message["From"] = Address(display_name=from_name, addr_spec=from_addr) if from_name else from_addr
     message["To"] = ", ".join(recipients)
     if cc_list:
         message["Cc"] = ", ".join(cc_list)

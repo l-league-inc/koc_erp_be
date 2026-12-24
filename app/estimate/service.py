@@ -73,6 +73,8 @@ def send_estimate(user, payload: EstimateSendSchema) -> dict:
         cc=payload.cc,
         bcc=payload.bcc,
         attachments=[(filename, pdf, PDF_MIME)],
+        send_as=payload.send_as,
+        workspace_id=payload.workspace_id,
     )
     return {**result, "filename": filename}
 

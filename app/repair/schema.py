@@ -67,6 +67,9 @@ class RepairIssueSchema(Schema):
 
 
 class RepairSendSchema(Schema):
+    send_as: Literal["me", "representative"] = Field(
+        "me", description="me는 본인 메일 계정, representative는 이 수리내역서 워크스페이스의 회사 대표 메일"
+    )
     to: list[str]
     subject: str = ""
     body: str = ""

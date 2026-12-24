@@ -161,7 +161,9 @@ class DocumentTests(SimpleTestCase):
             }
             result = send_estimate(
                 object(),
-                EstimateSendSchema(draft=example_draft(), to=["buyer@example.com"]),
+                EstimateSendSchema(
+                    draft=example_draft(), to=["buyer@example.com"], send_as="representative", workspace_id=3
+                ),
             )
         filename, content, mime = send.call_args.kwargs["attachments"][0]
         self.assertEqual(filename, "견적서_LG유플러스_2026-11-10.pdf")
@@ -169,6 +171,8 @@ class DocumentTests(SimpleTestCase):
         self.assertEqual(mime, "application/pdf")
         self.assertEqual(result["filename"], filename)
         self.assertEqual(send.call_args.kwargs["to"], ["buyer@example.com"])
+        self.assertEqual(send.call_args.kwargs["send_as"], "representative")
+        self.assertEqual(send.call_args.kwargs["workspace_id"], 3)
 
     def test_too_many_devices_do_not_render(self):
         draft = example_draft()

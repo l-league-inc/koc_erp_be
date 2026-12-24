@@ -10,9 +10,9 @@ from django.utils import timezone
 from ninja.errors import HttpError
 
 from mail import attachments as outgoing
-from mail import crypto, daum
+from mail import crypto, daum, representative
 from mail.importance import LEVELS, normalize_levels
-from mail.models import UserMailAccount
+from mail.models import RepresentativeMailAccount, UserMailAccount
 from mail.servers import MailServer, get_server
 
 
@@ -58,9 +58,13 @@ def serialize_account(account: UserMailAccount | None) -> dict[str, Any]:
     }
 
 
+def _account_response(user, account: UserMailAccount | None) -> dict[str, Any]:
+    return {**serialize_account(account), "representatives": representative.available(user)}
+
+
 def get_account(user) -> dict[str, Any]:
     account = UserMailAccount.objects.filter(user=user).first()
-    return serialize_account(account)
+    return _account_response(user, account)
 
 
 def _load_account(user) -> UserMailAccount:
@@ -73,11 +77,11 @@ def _load_account(user) -> UserMailAccount:
     return account
 
 
-def _credentials(account: UserMailAccount) -> tuple[str, str]:
+def _credentials(account: UserMailAccount | RepresentativeMailAccount) -> tuple[str, str]:
     return account.username, crypto.decrypt_secret(account.password_encrypted)
 
 
-def _clear_error(account: UserMailAccount) -> None:
+def _clear_error(account: UserMailAccount | RepresentativeMailAccount) -> None:
     """같은 계정으로 다시 성공하면 지난 오류는 지웁니다. 남겨 두면 지금도 문제인 것처럼 보입니다."""
     if account.last_error:
         account.last_error = ""
@@ -144,7 +148,7 @@ def upsert_account(user, username: str, app_password: str, provider: str = "daum
     account.last_verified_at = timezone.now()
     account.last_error = ""
     account.save()
-    return serialize_account(account)
+    return _account_response(user, account)
 
 
 @transaction.atomic
@@ -160,7 +164,7 @@ def update_notify_importances(user, importances: list[str]) -> dict[str, Any]:
     account = _load_account(user)
     account.notify_importances = chosen
     account.save(update_fields=["notify_importances", "updated_at"])
-    return serialize_account(account)
+    return _account_response(user, account)
 
 
 @transaction.atomic
@@ -316,35 +320,63 @@ def send_message(
     attachments: list[outgoing.OutgoingFile] | None = None,
     attachment_refs: list[dict[str, Any]] | None = None,
     in_reply_to: dict[str, Any] | None = None,
+    send_as: str = "me",
+    workspace_id: int | None = None,
 ) -> dict[str, Any]:
     """메일을 보냅니다.
 
     attachments는 바이트가 있는 파일, attachment_refs는 메일 첨부나 문서함 파일을 가리키는 값입니다.
     첨부를 하나라도 가져오지 못하면 메일을 보내지 않습니다.
     in_reply_to는 답장할 원본의 {uid, folder}입니다. 상대 메일함에서 같은 대화로 묶이게 합니다.
+    send_as가 representative면 회사 대표 메일로 보냅니다. 답장 원본과 받은 메일의 첨부는 그때도 본인 메일함에서 가져옵니다.
     """
-    account = _load_account(user)
+    company = None
+    account: UserMailAccount | RepresentativeMailAccount
+    if send_as == representative.SEND_AS_REPRESENTATIVE:
+        account = company = representative.sendable_account(user, workspace_id)
+        server = representative.server_of(company)
+    else:
+        account = _load_account(user)
+        server = _server_for(account.provider)
     username, password = _credentials(account)
-    server = _server_for(account.provider)
+
+    def own_mailbox() -> tuple[str, str, MailServer]:
+        if company is None:
+            return username, password, server
+        own = _load_account(user)
+        return (*_credentials(own), _server_for(own.provider))
+
+    def own_attachments(uid: str, folder: str, part_ids: list[str]) -> list[tuple[str, str, bytes]]:
+        own_username, own_password, own_server = own_mailbox()
+        return daum.get_attachments(own_username, own_password, uid, part_ids, own_server, folder=folder)
+
     thread_headers: dict[str, str] = {}
     if in_reply_to:
+        own_username, own_password, own_server = own_mailbox()
         thread_headers = daum.get_thread_headers(
-            username,
-            password,
+            own_username,
+            own_password,
             str(in_reply_to.get("uid") or "").strip(),
-            server,
+            own_server,
             folder=str(in_reply_to.get("folder") or "").strip() or "INBOX",
         )
-    files = outgoing.resolve(
-        user,
-        attachment_refs,
-        lambda uid, folder, part_ids: daum.get_attachments(
-            username, password, uid, part_ids, server, folder=folder
-        ),
-        extra=attachments or [],
-    )
-    # 숨은 참조는 문서를 보는 다른 멤버에게 드러나므로 이력에 남기지 않습니다.
-    logged = [item.strip() for item in [*(to or []), *(cc or [])] if item and item.strip()]
+    files = outgoing.resolve(user, attachment_refs, own_attachments, extra=attachments or [])
+    # 숨은 참조는 문서를 보는 다른 멤버에게 드러나므로 문서 이력에 남기지 않습니다.
+    logged = _addresses(to) + _addresses(cc)
+
+    def log_company(error: str = "") -> None:
+        if company is not None:
+            representative.record_send(
+                company,
+                user,
+                to=_addresses(to),
+                cc=_addresses(cc),
+                bcc=_addresses(bcc),
+                subject=(subject or "").strip(),
+                attachments=[filename for filename, _content, _mime in files.files],
+                error=error,
+            )
+
     try:
         sent = daum.send_message(
             username,
@@ -357,6 +389,8 @@ def send_message(
             bcc=bcc,
             attachments=files.files,
             thread_headers=thread_headers,
+            from_address=company.address if company else "",
+            from_name=company.sender_name if company else "",
         )
     except HttpError as exc:
         account.last_error = str(exc.message)
@@ -364,7 +398,13 @@ def send_message(
         outgoing.log_documents(
             user, files.documents, recipients=logged, subject=subject or "", error=str(exc.message)
         )
+        log_company(str(exc.message))
         raise
     outgoing.log_documents(user, files.documents, recipients=logged, subject=sent["subject"])
+    log_company()
     _clear_error(account)
     return sent
+
+
+def _addresses(values: list[str] | None) -> list[str]:
+    return [item.strip() for item in values or [] if item and item.strip()]

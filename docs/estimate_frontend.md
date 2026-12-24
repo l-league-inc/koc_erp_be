@@ -78,7 +78,7 @@ JSON 응답에는 요청에 다시 넣을 수 있는 `draft`가 있습니다. `s
 
 ### 메일로 보내기
 
-본문은 `draft`, `to`, `subject`, `body`, `cc`, `bcc`입니다. `draft`는 위의 구조화 작성과 같은 객체입니다. `subject`와 `body`가 비어 있으면 서버가 거래처와 합계로 채웁니다. 응답은 `sender`, `to`, `cc`, `bcc`, `subject`, `filename`입니다.
+본문은 `draft`, `to`, `subject`, `body`, `cc`, `bcc`입니다. 회사 대표 메일로 보내려면 `send_as: "representative"`와 `workspace_id`를 더합니다([mail_frontend.md](mail_frontend.md)의 대표 메일로 보내기). `draft`는 위의 구조화 작성과 같은 객체입니다. `subject`와 `body`가 비어 있으면 서버가 거래처와 합계로 채웁니다. 응답은 `sender`, `to`, `cc`, `bcc`, `subject`, `filename`입니다.
 
 ## 에러
 
@@ -117,4 +117,4 @@ JSON 응답에는 요청에 다시 넣을 수 있는 `draft`가 있습니다. `s
 - 견적 레코드 생성과 드라이브 업로드
 - 양식에 없는 6대 초과, 부품 2줄 이상
 - 사용자가 말하지 않은 단가 추정
-- 메일 계정 등록. 발송은 이미 등록된 Daum 계정을 씁니다.
+- 메일 계정 등록. 발송은 이미 등록된 본인 계정이나 회사 대표 메일을 씁니다.

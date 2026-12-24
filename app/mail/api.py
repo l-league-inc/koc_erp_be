@@ -8,7 +8,7 @@ from ninja.errors import ValidationError
 from pydantic import ValidationError as PydanticValidationError
 
 from api.security import jwt_auth
-from mail import service, uploads
+from mail import representative, service, uploads
 from mail.attachments import read_uploads
 from mail.downloads import content_disposition, create_attachment_link
 from mail.reply import draft_reply
@@ -27,6 +27,8 @@ from mail.schema import (
     MailSendSchema,
     MailUploadLinkSchema,
     MailUploadSchema,
+    RepresentativeMailAccountSaveSchema,
+    RepresentativeMailAccountSchema,
 )
 from workspace.utils import is_mcp_request
 
@@ -38,7 +40,10 @@ link_router = Router(tags=["Mail"])
 @router.get(
     "/account",
     summary="[C] 메일 계정 조회",
-    description="연결된 Daum 또는 Naver 메일 계정 상태를 조회합니다. 앱 비밀번호는 반환하지 않습니다.",
+    description=(
+        "연결된 Daum 또는 Naver 메일 계정 상태를 조회합니다. 앱 비밀번호는 반환하지 않습니다. "
+        "representatives는 내가 보낼 수 있는 회사 대표 메일입니다."
+    ),
     response=MailAccountResponseSchema,
     auth=jwt_auth,
 )
@@ -85,6 +90,43 @@ async def update_notify_api(request, payload: MailNotifySchema):
 )
 async def delete_account_api(request):
     await sync_to_async(service.delete_account)(request.auth)
+    return 204, None
+
+
+@router.get(
+    "/representative",
+    summary="[C] 대표 메일 설정 조회",
+    description="워크스페이스의 회사 대표 메일입니다. 등록하지 않았으면 null입니다. 소유자·관리자만 봅니다.",
+    response=RepresentativeMailAccountSchema | None,
+    auth=jwt_auth,
+)
+async def get_representative_api(request, workspace_id: int):
+    return await sync_to_async(representative.get_account)(request.auth, workspace_id)
+
+
+@router.put(
+    "/representative",
+    summary="[C] 대표 메일 등록·수정",
+    description=(
+        "회사 대표 메일과 발송 권한을 저장합니다. 소유자·관리자만 합니다. "
+        "앱 비밀번호를 넣으면 IMAP과 SMTP 연결을 확인한 뒤 저장하고, 실패하면 이전 설정을 그대로 둡니다."
+    ),
+    response=RepresentativeMailAccountSchema,
+    auth=jwt_auth,
+)
+async def save_representative_api(request, workspace_id: int, payload: RepresentativeMailAccountSaveSchema):
+    return await sync_to_async(representative.save_account)(request.auth, workspace_id, payload.model_dump())
+
+
+@router.delete(
+    "/representative",
+    summary="[C] 대표 메일 삭제",
+    description="대표 메일 연결과 저장된 비밀번호를 지웁니다. 발송 이력은 남습니다. 소유자·관리자만 합니다.",
+    response={204: None},
+    auth=jwt_auth,
+)
+async def delete_representative_api(request, workspace_id: int):
+    await sync_to_async(representative.delete_account)(request.auth, workspace_id)
     return 204, None
 
 
@@ -241,6 +283,7 @@ async def create_attachment_link_api(request, uid: str, part_id: str, folder: st
         "회사 문서함 파일(source=document, workspace_id, file_id)을 붙입니다. "
         "최대 20개, 합계 25MB입니다. 첨부를 하나라도 가져오지 못하면 보내지 않습니다. "
         "답장이면 in_reply_to에 원본 메일의 uid와 folder를 넣습니다. "
+        "send_as가 representative면 회사 대표 메일로 보냅니다. 소유자·관리자와 권한을 받은 직원만 됩니다. "
         "보낸 메일은 보낸편지함에 저장하고 결과를 saved_to_sent로 알립니다."
     ),
     response=MailSendResponseSchema,
@@ -312,6 +355,8 @@ def _send(user, payload: MailSendSchema, uploads: list[UploadedFile]) -> dict[st
         attachments=read_uploads(uploads),
         attachment_refs=[item.model_dump() for item in payload.attachments],
         in_reply_to=payload.in_reply_to.model_dump() if payload.in_reply_to else None,
+        send_as=payload.send_as,
+        workspace_id=payload.workspace_id,
     )
 
 

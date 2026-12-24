@@ -150,6 +150,8 @@ class CatalogTests(SimpleTestCase):
             ("GET", "/api/v1/notification/read-all"),
             ("GET", "/api/v1/notification/test"),
             ("PUT", "/api/v1/mail/account"),
+            ("GET", "/api/v1/mail/representative"),
+            ("PUT", "/api/v1/mail/representative"),
             ("POST", "/api/v1/mail/send/files"),
             ("GET", "/api/v1/mail/messages/{uid}/attachments/{part_id}"),
             ("POST", "/api/v1/document/{workspace_id}/file/{file_id}/upload"),
@@ -211,6 +213,16 @@ class CatalogTests(SimpleTestCase):
         self.assertIn("file_id", item["properties"])
         self.assertIn("upload_key", item["properties"])
         self.assertNotIn("attachments", body["required"])
+
+    def test_send_tools_can_choose_the_company_account(self):
+        for name in ("mail_send", "estimate_send", "repair_send"):
+            spec = self.by_name[name]
+            body = spec.input_schema["properties"]["body"]
+            self.assertEqual(body["properties"]["send_as"]["enum"], ["me", "representative"], name)
+            self.assertNotIn("send_as", body["required"], name)
+            self.assertIn("representative로", spec.description, name)
+        self.assertIn("representatives", self.by_name["mail_accounts"].description)
+        self.assertIn("send_as", SERVER_INSTRUCTIONS)
 
     def test_pc_files_go_through_a_temporary_mail_upload(self):
         link = self.by_name["mail_upload_link"]

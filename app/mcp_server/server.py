@@ -22,6 +22,7 @@ SERVER_INSTRUCTIONS = (
     "출장은 trip_request, 출장 취소·취소 요청은 trip_cancel, 출장 복귀는 trip_return, 지출은 expense_request, 구매는 purchase_request를 씁니다. "
     "출퇴근·출장 복귀 시각은 서버가 정합니다.\n"
     "메일: mail_send, estimate_send, repair_send는 실제로 외부에 메일을 보냅니다. 받는 사람, 제목, 본문을 보여 주고 확인을 받은 뒤 한 번만 부릅니다. "
+    "보낸 사람·제목·기간으로 찾기는 mail_search, 받은 첨부 파일 받기는 mail_get의 part_id로 mail_attachment_download입니다. "
     "PC 파일을 붙이려면 문서함에 올리지 않고 mail_upload_link로 올린 뒤 mail_send의 attachments에 source upload로 붙입니다.\n"
     "견적: 미리보기는 estimate_draft의 docx_base64와 draft, PDF는 estimate_pdf의 pdf_base64입니다. 합계는 서버가 계산한 값을 씁니다.\n"
     "수리내역서: repair_draft로 미리보기와 재고 차감 예정(stock)을 보여 주고 확인을 받은 뒤 repair_issue를 한 번만 부릅니다. "

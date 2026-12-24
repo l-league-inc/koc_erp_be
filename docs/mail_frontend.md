@@ -31,8 +31,10 @@ Daum은 `imap.daum.net:993`(SSL), `smtp.daum.net:465`(SSL)입니다. Naver는 `i
 - `PUT /account/notify` 알림 수신 범위. `importances`는 `urgent`, `normal`, `low`
 - `DELETE /account` 연결 해제. 204
 - `GET /messages` 목록. 쿼리 `folder`(기본 `INBOX`), `limit`(기본 20, 최대 50), `unread_only`
+- `GET /search` 보낸 사람·제목·기간으로 메일 찾기. [메일 검색](#메일-검색)
 - `GET /messages/{uid}` 본문, 원본 HTML·텍스트, 첨부 목록. 쿼리 `folder`
 - `GET /messages/{uid}/attachments/{part_id}` 첨부 원본 파일. 쿼리 `folder`
+- `POST /messages/{uid}/attachments/{part_id}/link` 로그인 없이 첨부를 받는 30분짜리 링크(주로 MCP용). [첨부 다운로드 링크](#첨부-다운로드-링크)
 - `POST /messages/{uid}/reply-draft` AI 답장 초안. 저장·발송하지 않음
 - `GET /folders` 메일함 폴더 목록. 보낸편지함으로 쓰는 폴더는 `role`이 `sent`
 - `folder`는 메일 서버의 폴더 이름입니다. 공백과 한글은 URL 인코딩만 해서 그대로 보냅니다(`Sent%20Messages`). 서버에 없는 폴더는 400 `메일함 폴더를 열 수 없습니다.`입니다. 보낸편지함은 제공자마다 이름이 달라 공통 값 `sent`(소문자)를 씁니다. 목록·상세·첨부·답장에서 모두 됩니다. 찾지 못하면 400 `보낸편지함을 찾을 수 없습니다.`입니다.
@@ -152,6 +154,43 @@ Daum은 `imap.daum.net:993`(SSL), `smtp.daum.net:465`(SSL)입니다. Naver는 `i
 }
 ```
 
+#### 메일 검색
+
+`GET /search?sender=김철수&subject=견적&start_date=2026-12-01&end_date=2026-12-24`
+
+| 쿼리 | 뜻 |
+|------|----|
+| `sender` | 보낸 사람 이름이나 주소의 일부. 200자까지 |
+| `subject` | 제목의 일부. 200자까지 |
+| `start_date`, `end_date` | `YYYY-MM-DD`. 두 날짜를 모두 포함합니다. 메일함에 들어온 날짜(한국 시간) 기준입니다 |
+| `folder` | 기본 `INBOX`. 보낸편지함은 `sent`. 한 번에 한 폴더만 찾습니다 |
+| `limit` | 기본 20, 최대 50 |
+| `before_uid` | 이어서 찾을 때 앞 응답의 `next_before_uid` |
+
+```json
+{
+  "items": [
+    {
+      "uid": "12345",
+      "folder": "INBOX",
+      "subject": "12월 견적 요청",
+      "sender": "김철수 <kim@client.co.kr>",
+      "to": "me@naver.com",
+      "date": "2026-12-10T00:10:00+09:00",
+      "flags": ["seen"],
+      "snippet": "본문 앞부분"
+    }
+  ],
+  "next_before_uid": 10877
+}
+```
+
+- `sender`, `subject`, `start_date`, `end_date` 중 하나는 있어야 합니다. 여러 개면 모두 맞는 메일만 옵니다. 본문은 찾지 않습니다.
+- 대소문자와 띄어쓰기는 구분하지 않습니다. `세금계산서`로 `세금 계산서`도 찾습니다.
+- `items`는 최근 순이고 항목은 메일 목록과 같습니다.
+- `next_before_uid`가 null이 아니면 아직 보지 않은 메일이 남은 것입니다. 한 번에 최근 2,000통(또는 약 10초)까지만 확인하므로 `items`가 비어 있어도 값이 있을 수 있습니다. 이때 "결과 없음" 대신 "더 찾기"를 보여 주고, 같은 조건에 `before_uid`로 넣어 다시 부릅니다.
+- 오류: 400 `보낸 사람, 제목, 기간 중 하나는 필요합니다.` / `시작일은 종료일보다 늦을 수 없습니다.`, 422 날짜 형식, 502 `메일을 검색하지 못했습니다.`
+
 #### 폴더 목록 `GET /folders`
 
 ```json
@@ -234,6 +273,27 @@ Daum은 `imap.daum.net:993`(SSL), `smtp.daum.net:465`(SSL)입니다. Naver는 `i
 - `part_id` 형식이 틀리면 400 `첨부 번호가 올바르지 않습니다.`, 그런 파트가 없으면 404 `첨부를 찾을 수 없습니다.`입니다.
 
 호출마다 메일 원문 전체를 IMAP으로 다시 받습니다. 큰 첨부가 여럿이면 화면에서 필요할 때만 부릅니다.
+
+#### 첨부 다운로드 링크
+
+ChatGPT·Claude 같은 MCP 연결은 파일 바이트를 받을 수 없어서 링크를 씁니다. 앱 화면은 지금처럼 위의 다운로드 API를 쓰면 됩니다.
+
+`POST /messages/{uid}/attachments/{part_id}/link?folder=INBOX` (JWT, 본문 없음)
+
+```json
+{
+  "url": "https://api.koc-erp.co.kr/media/mail-attachment/<token>",
+  "expires_in": 1800,
+  "filename": "견적 요청서.pdf",
+  "content_type": "application/pdf",
+  "size": 482113
+}
+```
+
+- `url`은 로그인 없이 열리고, 30분 동안 여러 번 받을 수 있습니다. 가진 사람은 누구나 그 파일을 받을 수 있습니다.
+- 파일은 저장소에 복사하지 않습니다. 링크를 열 때마다 본인 메일함에서 다시 가져오므로, 그 사이 메일을 지우거나 옮기면 404입니다.
+- 받는 파일은 항상 첨부(`Content-Disposition: attachment`)입니다. `filename`은 파일 이름에 쓸 수 없는 글자와 따옴표를 `_`로 바꾼 이름입니다.
+- 만료된 링크는 410, 바뀐 링크는 400, 퇴사·정지된 계정의 링크는 403이고 안내 페이지가 열립니다. 없는 첨부는 링크를 만들 때 404입니다.
 
 ### 답장
 
@@ -389,15 +449,17 @@ ChatGPT·Claude 같은 MCP 연결에서는 파일 바이트를 `/send/files`로 
 
 - `GET /api/v1/mail/account`
 - `GET /api/v1/mail/messages`
+- `GET /api/v1/mail/search` (`mail_search`). MCP에서는 한 번에 20통까지입니다
 - `GET /api/v1/mail/folders` (`mail_folders`)
 - `GET /api/v1/mail/messages/{uid}`. MCP 호출에서는 `html`·`text`가 빈 문자열이고 `body`와 `attachments`만 채웁니다.
+- `POST /api/v1/mail/messages/{uid}/attachments/{part_id}/link` (`mail_attachment_download`). 받은 첨부를 30분짜리 링크로 받습니다
 - `POST /api/v1/mail/upload-link` (`mail_upload_link`), `GET /api/v1/mail/uploads` (`mail_uploads`). PC 파일을 문서함에 올리지 않고 메일에 붙입니다
 - `POST /api/v1/mail/send` (즉시 발송). `attachments`로 받은 메일 첨부, 문서함 파일, 업로드 링크로 올린 PC 파일을 붙이고, `in_reply_to`로 답장을 원본에 잇습니다
 
 열지 않는 것:
 
 - `PUT /account`, `PUT /account/notify`, `DELETE /account` (앱 비밀번호와 수신 범위 변경)
-- `GET /messages/{uid}/attachments/{part_id}`, `POST /send/files` (파일 바이트)
+- `GET /messages/{uid}/attachments/{part_id}`, `POST /send/files` (파일 바이트). 첨부 받기는 위의 링크를 씁니다
 - `/api/v1/mail-link/...` (로그인 없이 링크 서명으로 여는 업로드 경로)
 - `POST /messages/{uid}/reply-draft` (연결한 AI가 직접 씁니다)
 

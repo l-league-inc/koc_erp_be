@@ -1,26 +1,28 @@
-import re
+from datetime import date
 from typing import Any
-from urllib.parse import quote
 
 from asgiref.sync import sync_to_async
 from django.http import HttpResponse
-from ninja import File, Form, Router, UploadedFile
+from ninja import File, Form, Query, Router, UploadedFile
 from ninja.errors import ValidationError
 from pydantic import ValidationError as PydanticValidationError
 
 from api.security import jwt_auth
 from mail import service, uploads
 from mail.attachments import read_uploads
+from mail.downloads import content_disposition, create_attachment_link
 from mail.reply import draft_reply
 from mail.schema import (
     MailAccountResponseSchema,
     MailAccountUpsertSchema,
+    MailAttachmentLinkSchema,
     MailFolderSchema,
     MailNotifySchema,
     MailMessageDetailSchema,
     MailMessageListItemSchema,
     MailReplyDraftRequestSchema,
     MailReplyDraftSchema,
+    MailSearchResponseSchema,
     MailSendResponseSchema,
     MailSendSchema,
     MailUploadLinkSchema,
@@ -110,6 +112,39 @@ async def list_messages_api(
 
 
 @router.get(
+    "/search",
+    summary="[C] 메일 검색",
+    description=(
+        "보낸 사람, 제목, 기간으로 메일을 찾습니다. 조건은 하나 이상이고 모두 맞는 메일만 최근 순으로 돌려줍니다. "
+        "대소문자와 띄어쓰기는 구분하지 않습니다. 한 번에 최근 2,000통까지 확인하고, "
+        "더 볼 메일이 남으면 next_before_uid가 있습니다. 같은 조건에 before_uid로 넣어 이어서 찾습니다."
+    ),
+    response=MailSearchResponseSchema,
+    auth=jwt_auth,
+)
+async def search_messages_api(
+    request,
+    sender: str = Query("", max_length=200, description="보낸 사람 이름이나 주소의 일부"),
+    subject: str = Query("", max_length=200, description="제목의 일부"),
+    start_date: date | None = Query(None, description="이 날짜부터(YYYY-MM-DD, 한국 시간). 메일함에 들어온 날짜 기준"),
+    end_date: date | None = Query(None, description="이 날짜까지. 그날 온 메일도 포함"),
+    folder: str = Query("INBOX", description="찾을 폴더. 보낸편지함은 sent"),
+    before_uid: int | None = Query(None, ge=1, description="이어서 찾을 때 앞 응답의 next_before_uid"),
+    limit: int = Query(20, description="받을 메일 수. 최대 50"),
+):
+    return await sync_to_async(service.search_messages)(
+        request.auth,
+        folder=folder,
+        sender=sender,
+        subject=subject,
+        start_date=start_date,
+        end_date=end_date,
+        before_uid=before_uid,
+        limit=limit,
+    )
+
+
+@router.get(
     "/folders",
     summary="[C] 메일함 폴더 목록",
     description=(
@@ -121,13 +156,6 @@ async def list_messages_api(
 )
 async def list_folders_api(request):
     return await sync_to_async(service.list_folders)(request.auth)
-
-
-def _content_disposition(filename: str) -> str:
-    """한글 파일명이 깨지지 않게 RFC 5987 filename*와 ASCII 대체 이름을 함께 씁니다."""
-    safe = re.sub(r"[\"\\\r\n]", "", filename).strip() or "attachment"
-    fallback = re.sub(r"[^\x20-\x7e]", "_", safe)
-    return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(safe, safe='')}"
 
 
 @router.get(
@@ -185,10 +213,24 @@ async def get_attachment_api(request, uid: str, part_id: str, folder: str = "INB
         request.auth, uid, part_id, folder=folder
     )
     response = HttpResponse(payload, content_type=content_type)
-    response["Content-Disposition"] = _content_disposition(filename)
+    response["Content-Disposition"] = content_disposition(filename)
     response["X-Content-Type-Options"] = "nosniff"
     response["Cache-Control"] = "private, max-age=300"
     return response
+
+
+@router.post(
+    "/messages/{uid}/attachments/{part_id}/link",
+    summary="[C] 메일 첨부 다운로드 링크",
+    description=(
+        "첨부 하나를 로그인 없이 받는 30분짜리 링크를 만듭니다. part_id는 메일 상세 attachments의 값이고, "
+        "folder는 그 메일을 연 폴더입니다. 파일은 저장소에 복사하지 않고 링크를 열 때 메일함에서 가져옵니다."
+    ),
+    response=MailAttachmentLinkSchema,
+    auth=jwt_auth,
+)
+async def create_attachment_link_api(request, uid: str, part_id: str, folder: str = "INBOX"):
+    return await sync_to_async(create_attachment_link)(request.auth, uid, part_id, folder)
 
 
 @router.post(

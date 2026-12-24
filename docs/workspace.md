@@ -168,7 +168,8 @@ kind: read 조회, write 본인 범위 추가·수정, decide 관리자 결정(d
 | `workbot_create`, `workbot_update`, `workbot_run`, `workbot_run_confirm` | `/api/v1/workbot...` | write | 수정·실행·확정은 만든 사람이나 관리자 |
 | `document_spaces`, `document_folders`, `document_files`, `document_search`, `document_get`, `document_mail_history`, `document_download` | `/api/v1/document/{workspace_id}/...` | read | 개인 문서함은 본인만 |
 | `document_upload_attachment`, `document_save_text`, `document_upload_link`, `document_upload`, `document_register` | `POST /api/v1/document/{workspace_id}/attachment`, `/text`, `/upload-link`, `/upload`, `/file` | write | 미디어 올리기. `attachment`는 ChatGPT 전용(첨부·만든 파일), Claude가 만든 파일은 `/upload-link`의 `direct_url`. 덮어쓰기 없음 |
-| `mail_accounts`, `mail_list`, `mail_folders`, `mail_get` | `GET /api/v1/mail/...` | read | 본인 계정 |
+| `mail_accounts`, `mail_list`, `mail_search`, `mail_folders`, `mail_get` | `GET /api/v1/mail/...` | read | 본인 계정. `mail_search`는 보낸 사람·제목·기간 |
+| `mail_attachment_download` | `POST /api/v1/mail/messages/{uid}/attachments/{part_id}/link` | read | 받은 첨부를 로그인 없이 받는 30분짜리 링크. 저장소에 복사하지 않음 |
 | `mail_upload_link` | `POST /api/v1/mail/upload-link` | write | PC 파일을 메일 첨부용으로 잠시 올리는 링크. 문서함에 저장하지 않고 24시간 뒤 지움 |
 | `mail_uploads` | `GET /api/v1/mail/uploads` | read | 그 링크로 올린 파일 |
 | `mail_send` | `POST /api/v1/mail/send` | send | 확인 후 한 번. 받은 메일 첨부·문서함 파일·올린 PC 파일을 붙이고 답장을 원본에 이을 수 있음 |

@@ -51,7 +51,7 @@ applyTo: "**"
 | [document_frontend.md](../docs/document_frontend.md) | 회사 문서함(미디어), 공유·개인 폴더, 색인, 다운로드·메일 이력, MCP 업로드 링크·대화 첨부 |
 | [koc_drive_frontend.md](../docs/koc_drive_frontend.md) | Windows 탐색기 동기화, 플레이스홀더, 충돌 |
 | [voice_frontend.md](../docs/voice_frontend.md) | 음성 등록, 비공개 S3 presigned 업로드·재생 |
-| [mail_frontend.md](../docs/mail_frontend.md) | Daum·Naver 메일 계정, IMAP 조회, 보낸 메일함, SMTP 발송, 발송 첨부(받은 메일·문서함·PC 파일), AI 답장 초안·대화 묶기, 에이전트·MCP |
+| [mail_frontend.md](../docs/mail_frontend.md) | Daum·Naver 메일 계정, IMAP 조회·검색, 첨부 다운로드 링크, 보낸 메일함, SMTP 발송, 발송 첨부(받은 메일·문서함·PC 파일), AI 답장 초안·대화 묶기, 에이전트·MCP |
 | [estimate_frontend.md](../docs/estimate_frontend.md) | 견적서 초안, 미리보기, PDF, 선택 메일 |
 | [repair_frontend.md](../docs/repair_frontend.md) | 수리내역서 미리보기·발급·취소, 교체 부품 재고 차감, 재고 부족 확인, A/S 대장 갱신 |
 | [attendance_frontend.md](../docs/attendance_frontend.md) | 출근·퇴근 버튼, 오늘 상태, 출장 복귀 버튼(근무 중 유지), 야근 신청·관리자 승인 |

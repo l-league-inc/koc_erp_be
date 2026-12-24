@@ -76,8 +76,10 @@ EXPECTED_TOOLS = {
     "document_register",
     "mail_accounts",
     "mail_list",
+    "mail_search",
     "mail_folders",
     "mail_get",
+    "mail_attachment_download",
     "mail_upload_link",
     "mail_uploads",
     "mail_send",
@@ -149,6 +151,7 @@ class CatalogTests(SimpleTestCase):
             ("GET", "/api/v1/notification/test"),
             ("PUT", "/api/v1/mail/account"),
             ("POST", "/api/v1/mail/send/files"),
+            ("GET", "/api/v1/mail/messages/{uid}/attachments/{part_id}"),
             ("POST", "/api/v1/document/{workspace_id}/file/{file_id}/upload"),
             ("POST", "/api/v1/document/{workspace_id}/file/{file_id}/content"),
             ("POST", "/api/v1/estimate/documents"),
@@ -219,6 +222,20 @@ class CatalogTests(SimpleTestCase):
         self.assertIn("mail_upload_link", SERVER_INSTRUCTIONS)
         # 로그인 없이 여는 링크 경로는 도구로 열지 않습니다.
         self.assertFalse(any(path.startswith("/api/v1/mail-link") for _method, path in self.endpoints))
+
+    def test_mail_search_and_attachment_download(self):
+        search = self.by_name["mail_search"]
+        query = search.input_schema["properties"]["query"]["properties"]
+        self.assertLessEqual({"sender", "subject", "start_date", "end_date", "before_uid"}, set(query))
+        self.assertIn("next_before_uid", search.description)
+        download = self.by_name["mail_attachment_download"]
+        self.assertEqual(set(download.input_schema["properties"]["path_params"]["required"]), {"uid", "part_id"})
+        self.assertIn("folder", download.input_schema["properties"]["query"]["properties"])
+        self.assertIn("30분", download.description)
+        for name in ("mail_search", "mail_attachment_download"):
+            self.assertTrue(tool_safety(self.by_name[name].method, self.by_name[name].path)["read_only"], name)
+            self.assertNotIn("데이터를 만들 수 있습니다", self.by_name[name].description)
+            self.assertIn(name, SERVER_INSTRUCTIONS)
 
     def test_server_instructions_state_permission_rules(self):
         self.assertNotIn("메일을 보내지 않습니다", SERVER_INSTRUCTIONS)

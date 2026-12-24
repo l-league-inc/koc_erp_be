@@ -43,6 +43,14 @@ class MailMessageListItemSchema(Schema):
     snippet: str
 
 
+class MailSearchResponseSchema(Schema):
+    items: list[MailMessageListItemSchema] = Field(description="조건이 모두 맞는 메일. 최근 순")
+    next_before_uid: Optional[int] = Field(
+        None,
+        description="아직 보지 않은 메일이 있으면 다음 요청의 before_uid로 넣는 값. null이면 끝까지 찾은 것입니다",
+    )
+
+
 class MailAttachmentSchema(Schema):
     part_id: str
     filename: str
@@ -50,6 +58,14 @@ class MailAttachmentSchema(Schema):
     size: int
     inline: bool
     content_id: Optional[str] = None
+
+
+class MailAttachmentLinkSchema(Schema):
+    url: str = Field(description="로그인 없이 파일을 받는 주소. 가진 사람은 누구나 받을 수 있습니다")
+    expires_in: int = Field(description="링크를 쓸 수 있는 시간(초)")
+    filename: str = Field(description="저장할 파일 이름. 파일 이름에 쓸 수 없는 글자와 따옴표는 _로 바꿉니다")
+    content_type: str
+    size: int = Field(description="바이트 수")
 
 
 class MailMessageDetailSchema(Schema):

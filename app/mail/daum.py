@@ -11,8 +11,10 @@ import re
 import smtplib
 import ssl
 import time
+import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import date, timedelta
 from email.header import decode_header, make_header
 from email.headerregistry import HeaderRegistry, UnstructuredHeader
 from email import policy
@@ -39,6 +41,13 @@ _BODY_LIMIT = 20000
 _TIMEOUT = 30
 _SMTP_TOO_LARGE = 552
 _PART_ID = re.compile(r"^[1-9][0-9]*(?:\.[1-9][0-9]*)*$")
+# 검색 한 번에 머리글을 확인하는 양입니다. 넘으면 이어서 찾을 위치를 돌려줍니다.
+_SEARCH_BATCH = 200
+_SEARCH_SCAN_LIMIT = 2000
+_SEARCH_SECONDS = 10.0
+_FETCH_UID = re.compile(rb"\bUID (\d+)", re.IGNORECASE)
+# strftime의 %b는 서버 언어 설정을 따르므로 IMAP 날짜에 쓰지 않습니다.
+_IMAP_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 # EUC-KR로 선언했지만 확장 완성형(CP949) 글자를 담은 한국 메일이 많습니다.
 _CHARSET_ALIASES = {
     "euc-kr": "cp949",
@@ -589,6 +598,131 @@ def list_messages(
         uids = _uid_tokens(data)
         selected = list(reversed(uids[-limit:]))
         return _summaries(client, selected, folder)
+    finally:
+        try:
+            client.logout()
+        except Exception:
+            pass
+
+
+@dataclass(frozen=True)
+class _SearchHeader:
+    sender: str
+    subject: str
+    received: date | None
+
+
+def _imap_date(value: date) -> str:
+    return f"{value.day:02d}-{_IMAP_MONTHS[value.month - 1]}-{value.year}"
+
+
+def _date_criteria(start_date: date | None, end_date: date | None) -> list[str]:
+    """서버의 날짜 검색은 서버 시간대를 따르므로 앞뒤로 하루씩 넓게 찾고, 정확한 날짜는 받은 뒤에 거릅니다."""
+    criteria: list[str] = []
+    if start_date is not None:
+        criteria += ["SINCE", _imap_date(max(start_date, date(1970, 1, 2)) - timedelta(days=1))]
+    if end_date is not None and end_date < date.today():
+        criteria += ["BEFORE", _imap_date(max(end_date, date(1970, 1, 2)) + timedelta(days=2))]
+    return criteria or ["ALL"]
+
+
+def _search_headers(client: imaplib.IMAP4_SSL, uids: list[int]) -> dict[int, _SearchHeader]:
+    """여러 메일의 보낸 사람, 제목, 메일함에 들어온 날짜(한국 시간)를 한 번에 가져옵니다."""
+    status, fetched = client.uid(
+        "fetch",
+        ",".join(str(uid) for uid in uids),
+        "(INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)])",
+    )
+    # UID와 날짜는 서버에 따라 머리글 앞이나 뒤에 옵니다. 뒤에 온 조각은 바로 앞 메일의 것입니다.
+    rows: list[tuple[bytes, bytes]] = []
+    for part in fetched or []:
+        if isinstance(part, tuple) and len(part) >= 2:
+            rows.append((bytes(part[0]), bytes(part[1])))
+        elif isinstance(part, (bytes, bytearray)) and rows:
+            meta, raw = rows[-1]
+            rows[-1] = (meta + b" " + bytes(part), raw)
+    headers: dict[int, _SearchHeader] = {}
+    for meta, raw in rows:
+        match = _FETCH_UID.search(meta)
+        if match is None:
+            continue
+        msg = email.message_from_bytes(raw)
+        moment = imaplib.Internaldate2tuple(meta)
+        headers[int(match.group(1))] = _SearchHeader(
+            sender=_decode_header_value(msg.get("From")),
+            subject=_decode_header_value(msg.get("Subject")),
+            received=date(*moment[:3]) if moment else None,
+        )
+    if status != "OK" or not headers:
+        raise HttpError(502, "메일을 검색하지 못했습니다.")
+    return headers
+
+
+def _search_key(value: str) -> str:
+    return _normalized(unicodedata.normalize("NFC", value))
+
+
+def search_messages(
+    username: str,
+    password: str,
+    server: MailServer,
+    *,
+    folder: str = "INBOX",
+    sender: str = "",
+    subject: str = "",
+    start_date: date | None = None,
+    end_date: date | None = None,
+    before_uid: int | None = None,
+    limit: int = 20,
+) -> dict[str, Any]:
+    """보낸 사람·제목·기간이 모두 맞는 메일을 최근 순으로 찾습니다.
+
+    한글 조건을 받지 않는 메일 서버가 있어 서버에는 날짜만 맡기고, 보낸 사람과 제목은 머리글을 풀어 직접 비교합니다.
+    다 보지 못하고 멈추면 next_before_uid에 이어서 찾을 위치를 넣습니다. None이면 끝까지 본 것입니다.
+    """
+    limit = max(1, min(int(limit or 20), 50))
+    wanted_sender = _search_key(sender)
+    wanted_subject = _search_key(subject)
+
+    def matches(header: _SearchHeader | None) -> bool:
+        if header is None:
+            return False
+        if header.received is not None:
+            if start_date is not None and header.received < start_date:
+                return False
+            if end_date is not None and header.received > end_date:
+                return False
+        return wanted_sender in _search_key(header.sender) and wanted_subject in _search_key(header.subject)
+
+    client = _imap_login(username, password, server)
+    try:
+        _open_folder(client, folder)
+        status, data = client.uid("search", None, *_date_criteria(start_date, end_date))
+        if status != "OK":
+            raise HttpError(502, "메일을 검색하지 못했습니다.")
+        uids = sorted((int(uid) for uid in _uid_tokens(data)), reverse=True)
+        if before_uid is not None:
+            uids = [uid for uid in uids if uid < before_uid]
+        found: list[int] = []
+        seen = 0
+        deadline = time.monotonic() + _SEARCH_SECONDS
+        while seen < min(len(uids), _SEARCH_SCAN_LIMIT) and len(found) < limit:
+            if seen and time.monotonic() > deadline:
+                break
+            batch = uids[seen : seen + _SEARCH_BATCH]
+            headers = _search_headers(client, batch)
+            for uid in batch:
+                seen += 1
+                if matches(headers.get(uid)):
+                    found.append(uid)
+                    if len(found) == limit:
+                        break
+        return {
+            "items": _summaries(client, [str(uid).encode("ascii") for uid in found], folder),
+            "next_before_uid": uids[seen - 1] if seen < len(uids) else None,
+        }
+    except (imaplib.IMAP4.error, OSError) as exc:
+        raise HttpError(502, "메일을 검색하지 못했습니다.") from exc
     finally:
         try:
             client.logout()

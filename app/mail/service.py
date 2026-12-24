@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 from django.db import transaction
@@ -196,6 +197,47 @@ def list_messages(
         raise
     _clear_error(account)
     return items
+
+
+def search_messages(
+    user,
+    *,
+    folder: str = "INBOX",
+    sender: str = "",
+    subject: str = "",
+    start_date: date | None = None,
+    end_date: date | None = None,
+    before_uid: int | None = None,
+    limit: int = 20,
+) -> dict[str, Any]:
+    """보낸 사람·제목·기간으로 메일을 찾습니다. 조건은 하나 이상이고 모두 맞는 메일만 돌려줍니다."""
+    sender_text = (sender or "").strip()
+    subject_text = (subject or "").strip()
+    if not (sender_text or subject_text or start_date or end_date):
+        raise HttpError(400, "보낸 사람, 제목, 기간 중 하나는 필요합니다.")
+    if start_date and end_date and start_date > end_date:
+        raise HttpError(400, "시작일은 종료일보다 늦을 수 없습니다.")
+    account = _load_account(user)
+    username, password = _credentials(account)
+    try:
+        result = daum.search_messages(
+            username,
+            password,
+            _server_for(account.provider),
+            folder=(folder or "").strip() or "INBOX",
+            sender=sender_text,
+            subject=subject_text,
+            start_date=start_date,
+            end_date=end_date,
+            before_uid=before_uid,
+            limit=limit,
+        )
+    except HttpError as exc:
+        account.last_error = str(exc.message)
+        account.save(update_fields=["last_error", "updated_at"])
+        raise
+    _clear_error(account)
+    return result
 
 
 def list_folders(user) -> list[dict[str, Any]]:
